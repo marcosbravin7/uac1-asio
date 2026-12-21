@@ -18,8 +18,9 @@ use std::thread;
 
 use uac1_engine::config::{MAX_BUFFER_MULTIPLIER, MIN_BUFFER_MULTIPLIER};
 use uac1_engine::{
-    AudioBackend, AudioCallback, DriverConfig, EndpointFlow, StreamConfig, StreamEvents,
-    TelemetryBlock, WasapiExclusiveBackend, probe_exclusive_period_frames, resolve_endpoint,
+    AudioBackend, AudioCallback, DriverConfig, EndpointFlow, MixInStreamConfig, StreamConfig,
+    StreamEvents, TelemetryBlock, WasapiExclusiveBackend, probe_exclusive_period_frames,
+    resolve_endpoint,
 };
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
@@ -261,6 +262,7 @@ struct DriverInner {
     config: DriverConfig,
     capture_device_id: String,
     render_device_id: String,
+    loopback_device_id: Option<String>,
     sample_rate: u32,
     hw_period_frames: u32,
     input_latency_frames: i32,
@@ -278,6 +280,7 @@ impl DriverInner {
             config: DriverConfig::default(),
             capture_device_id: String::new(),
             render_device_id: String::new(),
+            loopback_device_id: None,
             sample_rate: 48_000,
             hw_period_frames: 144,
             input_latency_frames: 216,
@@ -358,9 +361,23 @@ impl AsioDriver {
             }
         };
 
+        // Optional Practice Mode loopback mix-in: degrade gracefully if device is missing.
+        let loopback_device_id = if config.mix_in.enabled {
+            config
+                .mix_in
+                .loopback_device_id
+                .as_deref()
+                .and_then(|filter| resolve_endpoint(EndpointFlow::Render, Some(filter)).ok())
+                .filter(|ep| !ep.id.eq_ignore_ascii_case(&ren_ep.id))
+                .map(|ep| ep.id)
+        } else {
+            None
+        };
+
         let mult = config.buffer_multiplier;
         inner.capture_device_id = cap_ep.id;
         inner.render_device_id = ren_ep.id;
+        inner.loopback_device_id = loopback_device_id;
         inner.sample_rate = sample_rate;
         inner.hw_period_frames = hw_period_frames;
         inner.config = config;
@@ -838,12 +855,19 @@ impl AsioDriver {
             reset_sent: AtomicBool::new(false),
         });
 
+        let mix_in = inner
+            .loopback_device_id
+            .as_ref()
+            .map(|id| MixInStreamConfig {
+                loopback_device_id: id.clone(),
+                initial_gain: inner.config.mix_in.gain,
+            });
         let stream_cfg = StreamConfig {
             capture_device_id: inner.capture_device_id.clone(),
             render_device_id: inner.render_device_id.clone(),
             sample_rate: inner.sample_rate,
             buffer_multiplier,
-            mix_in: None,
+            mix_in,
         };
         let telemetry = Arc::clone(&inner.telemetry);
 

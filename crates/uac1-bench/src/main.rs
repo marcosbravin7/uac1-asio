@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use clap::{Parser, ValueEnum};
 use uac1_engine::{
-    AudioBackend, AudioCallback, DriverState, EndpointFlow, StreamConfig, StreamEvents,
-    TelemetryBlock, WasapiExclusiveBackend, enumerate_endpoints, resolve_endpoint,
+    AudioBackend, AudioCallback, DriverState, EndpointFlow, MixInStreamConfig, StreamConfig,
+    StreamEvents, TelemetryBlock, WasapiExclusiveBackend, enumerate_endpoints, resolve_endpoint,
 };
 
 /// Phase 0 3 ms full-duplex WASAPI Exclusive benchmark for `uac1-asio`.
@@ -49,6 +49,18 @@ struct Cli {
     /// Optional explicit Render endpoint ID or name substring.
     #[arg(long)]
     output: Option<String>,
+
+    /// Optional secondary/virtual Render endpoint ID or name substring for Practice Mode loopback mix-in.
+    #[arg(long)]
+    mix_in: Option<String>,
+
+    /// Linear gain for Practice Mode desktop loopback mix-in (clamped to 0.0..=2.0).
+    #[arg(long, default_value_t = 0.75)]
+    mix_gain: f32,
+
+    /// In passthrough mode, mirror input channel 1 (Mic/Line) or 2 (Inst) to both L & R outputs.
+    #[arg(long)]
+    mono_in: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -64,16 +76,18 @@ enum BenchMode {
 struct BenchCallback {
     mode: BenchMode,
     gain: f32,
+    mono_in: Option<usize>,
     phase: f64,
     phase_inc: f64,
 }
 
 impl BenchCallback {
-    fn new(mode: BenchMode, gain: f32, sample_rate: u32) -> Self {
+    fn new(mode: BenchMode, gain: f32, mono_in: Option<u8>, sample_rate: u32) -> Self {
         const TONE_HZ: f64 = 440.0;
         Self {
             mode,
             gain: gain.clamp(0.0, 1.0),
+            mono_in: mono_in.map(|ch| (ch - 1) as usize),
             phase: 0.0,
             phase_inc: TAU * TONE_HZ / sample_rate as f64,
         }
@@ -86,7 +100,25 @@ impl AudioCallback for BenchCallback {
         let samples = frames * 2;
         match self.mode {
             BenchMode::Passthrough => {
-                if (self.gain - 1.0).abs() < f32::EPSILON {
+                if let Some(ch) = self.mono_in {
+                    for (dst, src) in output_i16[..samples]
+                        .as_chunks_mut::<2>()
+                        .0
+                        .iter_mut()
+                        .zip(input_i16[..samples].as_chunks::<2>().0)
+                    {
+                        let raw = src[ch];
+                        let s = if (self.gain - 1.0).abs() < f32::EPSILON {
+                            raw
+                        } else {
+                            (raw as f32 * self.gain)
+                                .round()
+                                .clamp(i16::MIN as f32, i16::MAX as f32) as i16
+                        };
+                        dst[0] = s;
+                        dst[1] = s;
+                    }
+                } else if (self.gain - 1.0).abs() < f32::EPSILON {
                     output_i16[..samples].copy_from_slice(&input_i16[..samples]);
                 } else {
                     for (dst, &src) in output_i16[..samples]
@@ -201,23 +233,59 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
         ));
     }
 
+    if let Some(ch) = cli.mono_in
+        && ch != 1
+        && ch != 2
+    {
+        return Err(format!("--mono-in must be 1 or 2 (got {ch})"));
+    }
+
     let capture_ep =
         resolve_endpoint(EndpointFlow::Capture, cli.input.as_deref()).map_err(|e| e.to_string())?;
     let render_ep =
         resolve_endpoint(EndpointFlow::Render, cli.output.as_deref()).map_err(|e| e.to_string())?;
 
-    println!("uac1-bench — Phase 0 Full-Duplex WASAPI Exclusive Benchmark");
+    let mix_in_ep = if let Some(ref filter) = cli.mix_in {
+        let ep = resolve_endpoint(EndpointFlow::Render, Some(filter)).map_err(|e| e.to_string())?;
+        if ep.id.eq_ignore_ascii_case(&render_ep.id) {
+            return Err(format!(
+                "--mix-in resolved to the same device as --output ('{}'); pick a secondary/virtual playback device",
+                render_ep.friendly_name
+            ));
+        }
+        Some(ep)
+    } else {
+        None
+    };
+
+    let mix_gain = cli.mix_gain.clamp(0.0, 2.0);
+    println!("uac1-bench — Phase 0/2 Full-Duplex WASAPI Exclusive Benchmark");
     println!("  Capture:           {}", capture_ep.friendly_name);
     println!("  Render:            {}", render_ep.friendly_name);
-    println!("  Mode:              {:?} (gain={:.2})", cli.mode, cli.gain.clamp(0.0, 1.0));
+    if let Some(ref ep) = mix_in_ep {
+        println!("  Mix-In (Loopback): {} (gain={mix_gain:.2})", ep.friendly_name);
+    }
+    println!(
+        "  Mode:              {:?} (gain={:.2}{})",
+        cli.mode,
+        cli.gain.clamp(0.0, 1.0),
+        cli.mono_in
+            .map(|c| format!(", mono-in={c}"))
+            .unwrap_or_default()
+    );
     println!("  Requested:         {} Hz, 16-bit PCM, 2ch, mult={}x", cli.sample_rate, cli.buffer_multiplier);
     println!("  Duration:          {} s", cli.duration);
     println!();
 
     let telemetry = Arc::new(TelemetryBlock::new());
     let events = Arc::new(BenchEvents::new());
-    let callback = BenchCallback::new(cli.mode, cli.gain, cli.sample_rate);
+    let callback = BenchCallback::new(cli.mode, cli.gain, cli.mono_in, cli.sample_rate);
     let mut backend = WasapiExclusiveBackend::default();
+
+    let mix_in_cfg = mix_in_ep.as_ref().map(|ep| MixInStreamConfig {
+        loopback_device_id: ep.id.clone(),
+        initial_gain: mix_gain,
+    });
 
     let info = backend
         .start(
@@ -226,7 +294,7 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
                 render_device_id: render_ep.id,
                 sample_rate: cli.sample_rate,
                 buffer_multiplier: cli.buffer_multiplier,
-                mix_in: None,
+                mix_in: mix_in_cfg,
             },
             callback,
             Arc::clone(&telemetry),
@@ -279,8 +347,17 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
             .callback_delta_min_us
             .map(|v| v.to_string())
             .unwrap_or_else(|| "-".into());
+        let lb_status = if mix_in_ep.is_some() {
+            format!(
+                " | lb={}({})",
+                if snap.mix_in_active { "ON" } else { "off" },
+                snap.loopback_xruns
+            )
+        } else {
+            String::new()
+        };
         println!(
-            "[{elapsed_s:>2}/{:>2}s] cb={:<6} | delta={}/{:.0}/{} us | exec={:.0}/{} us | pk={:.0}/{:.0} dBFS | cap={}(d/o/u/t={}/{}/{}/{}) ren={}",
+            "[{elapsed_s:>2}/{:>2}s] cb={:<6} | delta={}/{:.0}/{} us | exec={:.0}/{} us | pk={:.0}/{:.0} dBFS | cap={}(d/o/u/t={}/{}/{}/{}) ren={}{lb_status}",
             cli.duration,
             snap.total_callbacks,
             dmin,
@@ -358,6 +435,9 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
         final_snap.capture_rb_max_frames
     );
     println!("  Render XRuns:      {}", final_snap.render_xruns);
+    if mix_in_ep.is_some() {
+        println!("  Loopback XRuns:    {}", final_snap.loopback_xruns);
+    }
     if invalidated {
         println!("  Event:             device was invalidated during run");
     }
