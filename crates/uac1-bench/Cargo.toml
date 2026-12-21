@@ -1,0 +1,10 @@
+[package]
+name = "uac1-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Phase 0 3 ms full-duplex WASAPI Exclusive stability and latency benchmark CLI for uac1-asio"
+
+[dependencies]
+clap.workspace = true
+uac1-engine = { path = "../uac1-engine" }
