@@ -55,10 +55,32 @@ const FIRST_CAPTURE_TIMEOUT_MS: u32 = 250;
 const INIT_TIMEOUT_MS: u32 = 5_000;
 
 /// Consecutive in-window render wakeups required to exit startup warmup.
-const WARMUP_STEADY_STREAK: u32 = 8;
+const WARMUP_STEADY_STREAK: u32 = 6;
 
 /// Hard cap on warmup callbacks before entering steady state regardless.
 const WARMUP_MAX_CALLBACKS: u32 = 32;
+
+/// Selects the target WASAPI Exclusive period (`REFERENCE_TIME` in 100 ns units).
+///
+/// - `48000 Hz`: uses hardware minimum period (3.00 ms = 144 frames, exact 48 samples/ms).
+/// - `44100 Hz`: uses 10.00 ms (441 frames, smallest exact integer-ms multiple on USB 1.1)
+///   to avoid `usbaudio.sys` capture `DATA_DISCONTINUITY` packet drops at 3 ms.
+#[inline]
+pub fn target_exclusive_period_hns(sample_rate: u32, min_hns: i64, default_hns: i64) -> i64 {
+    if sample_rate == 44_100 {
+        default_hns.max(100_000)
+    } else {
+        min_hns.max(1)
+    }
+}
+
+/// Probes the aligned Exclusive hardware period (in frames) for `device_id` at `sample_rate`.
+pub fn probe_exclusive_period_frames(device_id: &str, sample_rate: u32) -> Result<u32> {
+    let _com = ComGuard::init_mta()?;
+    let device = open_device_by_id(device_id)?;
+    let exclusive = init_exclusive_client(&device, sample_rate)?;
+    Ok(exclusive.buffer_frames)
+}
 
 /// Converts a buffer frame count and sample rate into aligned 100 ns `REFERENCE_TIME` units.
 ///
@@ -140,7 +162,7 @@ fn init_exclusive_client(device: &IMMDevice, sample_rate: u32) -> Result<Exclusi
     unsafe {
         client.GetDevicePeriod(Some(&mut default_hns), Some(&mut min_hns))?;
     }
-    let req_hns = min_hns.max(1);
+    let req_hns = target_exclusive_period_hns(sample_rate, min_hns, default_hns);
 
     let init_res = unsafe {
         client.Initialize(
@@ -667,7 +689,7 @@ fn render_thread_main<C: AudioCallback>(
                 };
                 let near_boundary = phase_us < margin_us
                     || phase_us > nominal_period_us.saturating_sub(margin_us);
-                let target_before_pop = if sample_rate == 44_100 || near_boundary {
+                let target_before_pop = if near_boundary {
                     hw_samples * 2
                 } else {
                     hw_samples
@@ -899,13 +921,8 @@ impl AudioBackend for WasapiExclusiveBackend {
 
         let hw_period_frames = render_buffer_frames;
         let callback_frames = hw_period_frames * config.buffer_multiplier;
-        // Input path: capture period + extra cushion for 44.1 kHz USB 1.1 frame-beat jitter
-        // or ~half-period phase separation margin at 48 kHz.
-        let input_latency_frames = if config.sample_rate == 44_100 {
-            capture_buffer_frames + hw_period_frames
-        } else {
-            capture_buffer_frames + (hw_period_frames / 2)
-        };
+        // Input path: capture period + ~half-period phase separation margin.
+        let input_latency_frames = capture_buffer_frames + (hw_period_frames / 2);
         // Output path: 1 hardware period when multiplier == 1, plus staging FIFO when > 1.
         let output_latency_frames = render_buffer_frames * config.buffer_multiplier;
         let estimated_roundtrip_ms =
@@ -949,6 +966,19 @@ impl AudioBackend for WasapiExclusiveBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn target_exclusive_period_uses_10ms_for_44k1_and_min_for_48k() {
+        assert_eq!(target_exclusive_period_hns(48_000, 30_000, 100_000), 30_000);
+        assert_eq!(
+            target_exclusive_period_hns(44_100, 30_000, 100_000),
+            100_000
+        );
+        assert_eq!(
+            target_exclusive_period_hns(44_100, 30_000, 30_000),
+            100_000
+        );
+    }
 
     #[test]
     fn frames_to_aligned_hns_matches_windows_formula() {

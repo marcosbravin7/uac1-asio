@@ -21,4 +21,6 @@ pub use devices::{
 };
 pub use error::{EngineError, Result};
 pub use telemetry::{DriverState, TelemetryBlock, TelemetrySnapshot};
-pub use wasapi_exclusive::WasapiExclusiveBackend;
+pub use wasapi_exclusive::{
+    WasapiExclusiveBackend, probe_exclusive_period_frames, target_exclusive_period_hns,
+};
