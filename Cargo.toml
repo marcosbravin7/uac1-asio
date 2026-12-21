@@ -4,6 +4,7 @@ members = [
     "crates/uac1-engine",
     "crates/uac1-bench",
     "crates/uac1-asio",
+    "crates/asio-test-host",
 ]
 
 [workspace.package]

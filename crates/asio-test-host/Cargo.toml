@@ -1,0 +1,16 @@
+[package]
+name = "asio-test-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Automated COM/ASIO lifecycle test runner for uac1_asio.dll"
+
+[dependencies]
+clap.workspace = true
+uac1-asio = { path = "../uac1-asio" }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+] }

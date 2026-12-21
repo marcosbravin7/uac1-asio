@@ -53,6 +53,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "asio-test-host"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "uac1-asio",
+ "windows",
+]
+
+[[package]]
 name = "clap"
 version = "4.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
