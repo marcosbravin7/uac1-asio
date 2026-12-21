@@ -279,7 +279,7 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
             .map(|v| v.to_string())
             .unwrap_or_else(|| "-".into());
         println!(
-            "[{elapsed_s:>2}/{:>2}s] cb={:<6} | delta(min/avg/max)={}/{:.0}/{} us | exec(avg/max)={:.0}/{} us | pk(in/out)={:.0}/{:.0} dBFS | xrun(cap/ren)={}/{}",
+            "[{elapsed_s:>2}/{:>2}s] cb={:<6} | delta={}/{:.0}/{} us | exec={:.0}/{} us | pk={:.0}/{:.0} dBFS | cap={}(d/o/u/t={}/{}/{}/{}) ren={}",
             cli.duration,
             snap.total_callbacks,
             dmin,
@@ -290,6 +290,10 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
             peak_to_dbfs(snap.peak_in_l.max(snap.peak_in_r)),
             peak_to_dbfs(snap.peak_out_l.max(snap.peak_out_r)),
             snap.capture_xruns,
+            snap.capture_discontinuities,
+            snap.capture_overruns,
+            snap.capture_underflows,
+            snap.capture_drift_trims,
             snap.render_xruns,
         );
     }
@@ -336,7 +340,22 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
         "  Exec  (avg/max):   {:.1} / {} us",
         final_snap.callback_exec_avg_us, final_snap.callback_exec_max_us
     );
-    println!("  Capture XRuns:     {}", final_snap.capture_xruns);
+    println!(
+        "  Capture XRuns:     {} (disc={} ovr={} und={} trim={})",
+        final_snap.capture_xruns,
+        final_snap.capture_discontinuities,
+        final_snap.capture_overruns,
+        final_snap.capture_underflows,
+        final_snap.capture_drift_trims,
+    );
+    println!(
+        "  Capture RB depth:  {}..{} frames",
+        final_snap
+            .capture_rb_min_frames
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "-".into()),
+        final_snap.capture_rb_max_frames
+    );
     println!("  Render XRuns:      {}", final_snap.render_xruns);
     if invalidated {
         println!("  Event:             device was invalidated during run");

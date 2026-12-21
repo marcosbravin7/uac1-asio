@@ -13,6 +13,7 @@
 //! Zero heap allocations, zero locks, and zero I/O occur inside either hot loop.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
@@ -52,6 +53,12 @@ const FIRST_CAPTURE_TIMEOUT_MS: u32 = 250;
 
 /// Maximum timeout (ms) waiting for worker thread initialization handshake.
 const INIT_TIMEOUT_MS: u32 = 5_000;
+
+/// Consecutive in-window render wakeups required to exit startup warmup.
+const WARMUP_STEADY_STREAK: u32 = 8;
+
+/// Hard cap on warmup callbacks before entering steady state regardless.
+const WARMUP_MAX_CALLBACKS: u32 = 32;
 
 /// Converts a buffer frame count and sample rate into aligned 100 ns `REFERENCE_TIME` units.
 ///
@@ -191,11 +198,13 @@ fn init_exclusive_client(device: &IMMDevice, sample_rate: u32) -> Result<Exclusi
     })
 }
 
-/// Shared event handles coordinating startup priming and clean shutdown.
+/// Shared event handles and startup sync atomics coordinating priming and shutdown.
 struct SharedEvents {
     stop: OwnedHandle,
     begin_stream: OwnedHandle,
     first_capture: OwnedHandle,
+    steady_active: AtomicBool,
+    last_capture_push_qpc: AtomicI64,
 }
 
 impl SharedEvents {
@@ -204,6 +213,8 @@ impl SharedEvents {
             stop: OwnedHandle(unsafe { CreateEventW(None, true, false, None)? }),
             begin_stream: OwnedHandle(unsafe { CreateEventW(None, true, false, None)? }),
             first_capture: OwnedHandle(unsafe { CreateEventW(None, true, false, None)? }),
+            steady_active: AtomicBool::new(false),
+            last_capture_push_qpc: AtomicI64::new(0),
         })
     }
 
@@ -223,33 +234,6 @@ impl SharedEvents {
         unsafe {
             let _ = SetEvent(self.first_capture.0);
         }
-    }
-}
-
-/// Waits approximately `delay_us` microseconds using QPC (used once during startup
-/// anti-phase priming, never inside the hot audio loop).
-fn qpc_startup_delay_us(delay_us: u64, qpc_freq: i64, stop_event: HANDLE) {
-    if delay_us == 0 || qpc_freq <= 0 {
-        return;
-    }
-    let mut start: i64 = 0;
-    unsafe {
-        let _ = QueryPerformanceCounter(&mut start);
-    }
-    let target_ticks = (delay_us as i128 * qpc_freq as i128) / 1_000_000;
-    loop {
-        let mut now: i64 = 0;
-        unsafe {
-            let _ = QueryPerformanceCounter(&mut now);
-        }
-        if (now - start) as i128 >= target_ticks {
-            break;
-        }
-        let wait = unsafe { WaitForMultipleObjects(&[stop_event], false, 0) };
-        if wait == WAIT_OBJECT_0 {
-            break;
-        }
-        std::hint::spin_loop();
     }
 }
 
@@ -401,7 +385,9 @@ fn capture_thread_main(
             break;
         }
         if wait == WAIT_TIMEOUT {
-            telemetry.inc_capture_xrun();
+            if shared.steady_active.load(Ordering::Acquire) {
+                telemetry.inc_capture_overrun();
+            }
             continue;
         }
 
@@ -439,8 +425,10 @@ fn capture_thread_main(
                 break 'outer;
             }
 
-            if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32) != 0 && signaled_first {
-                telemetry.inc_capture_xrun();
+            if (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY.0 as u32) != 0
+                && shared.steady_active.load(Ordering::Acquire)
+            {
+                telemetry.inc_capture_discontinuity();
             }
 
             let sample_count = (frames_read as usize) * 2;
@@ -463,8 +451,18 @@ fn capture_thread_main(
                 break 'outer;
             }
 
-            if !ok {
-                telemetry.inc_capture_xrun();
+            if frames_read > 0 {
+                let mut push_qpc: i64 = 0;
+                unsafe {
+                    let _ = QueryPerformanceCounter(&mut push_qpc);
+                }
+                shared
+                    .last_capture_push_qpc
+                    .store(push_qpc, Ordering::Relaxed);
+            }
+
+            if !ok && shared.steady_active.load(Ordering::Acquire) {
+                telemetry.inc_capture_overrun();
             }
 
             if !signaled_first && frames_read > 0 {
@@ -553,9 +551,7 @@ fn render_thread_main<C: AudioCallback>(
         return;
     }
 
-    // 180° anti-phase startup priming:
-    // Wait for Capture's first packet, then pause half a hardware period (~1.5 ms @ 3 ms)
-    // so Capture and Render wakeups stay maximally separated against scheduler jitter.
+    // Ensure Capture is actively streaming before starting Render.
     let cap_wait = unsafe {
         WaitForMultipleObjects(
             &[shared.stop.0, shared.first_capture.0],
@@ -565,10 +561,6 @@ fn render_thread_main<C: AudioCallback>(
     };
     if cap_wait == WAIT_OBJECT_0 {
         return;
-    }
-    if cap_wait != WAIT_TIMEOUT {
-        let half_period_us = (hw_frames as u64 * 1_000_000) / (sample_rate as u64 * 2);
-        qpc_startup_delay_us(half_period_us, qpc_freq, shared.stop.0);
     }
 
     // Pre-fill initial render buffer with silence before calling Start().
@@ -599,12 +591,17 @@ fn render_thread_main<C: AudioCallback>(
         return;
     }
 
-    telemetry.set_state(DriverState::Running);
+    let nominal_period_us = (hw_frames as u64 * 1_000_000) / sample_rate as u64;
+    let delta_lo_us = nominal_period_us / 2;
+    let delta_hi_us = (nominal_period_us * 3) / 2;
+    let margin_us = (nominal_period_us / 4).max(600);
 
     let wait_handles = [shared.stop.0, exclusive.event.0];
     let mut prev_wake_qpc: Option<i64> = None;
     let mut sub_idx: usize = 0;
-    let mut warmed_up = false;
+    let mut steady_started = false;
+    let mut warmup_callbacks: u32 = 0;
+    let mut steady_streak: u32 = 0;
 
     loop {
         let wait = unsafe { WaitForMultipleObjects(&wait_handles, false, WASAPI_WAIT_TIMEOUT_MS) };
@@ -612,7 +609,9 @@ fn render_thread_main<C: AudioCallback>(
             break;
         }
         if wait == WAIT_TIMEOUT {
-            telemetry.inc_render_xrun();
+            if steady_started {
+                telemetry.inc_render_xrun();
+            }
             continue;
         }
 
@@ -623,22 +622,85 @@ fn render_thread_main<C: AudioCallback>(
         let delta_us = prev_wake_qpc.map(|prev| ticks_to_us(wake_qpc - prev, qpc_freq));
         prev_wake_qpc = Some(wake_qpc);
 
-        // Drift safeguard: if capture ring buffer builds up > 3 periods, trim 1 period
-        // to bound worst-case latency when devices do not share a hardware clock.
-        if cons.slots() > hw_samples * 3 {
-            discard_samples(&mut cons, hw_samples);
-            if warmed_up {
-                telemetry.inc_capture_xrun();
+        if !steady_started {
+            // Keep capture ring buffer bounded silently during USB isochronous spin-up.
+            let avail = cons.slots();
+            if avail > hw_samples * 4 {
+                discard_samples(&mut cons, avail - hw_samples * 2);
             }
+
+            if let Ok(ptr) = unsafe { render_client.GetBuffer(hw_frames) } {
+                let _ = ptr;
+                if let Err(e) = unsafe {
+                    render_client.ReleaseBuffer(hw_frames, AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)
+                } {
+                    if e.code() == AUDCLNT_E_DEVICE_INVALIDATED {
+                        telemetry.set_state(DriverState::Invalidated);
+                        events.on_device_invalidated();
+                    } else {
+                        events.on_error(&format!("render warmup ReleaseBuffer failed: {e}"));
+                    }
+                    shared.signal_stop();
+                    break;
+                }
+            } else {
+                shared.signal_stop();
+                break;
+            }
+
+            warmup_callbacks += 1;
+            if let Some(d) = delta_us {
+                if (delta_lo_us..=delta_hi_us).contains(&d) {
+                    steady_streak += 1;
+                } else {
+                    steady_streak = 0;
+                }
+            }
+
+            if steady_streak >= WARMUP_STEADY_STREAK || warmup_callbacks >= WARMUP_MAX_CALLBACKS {
+                // Phase-aware one-shot ring-buffer sync before enabling audio output.
+                let last_cap = shared.last_capture_push_qpc.load(Ordering::Relaxed);
+                let phase_us = if last_cap > 0 {
+                    ticks_to_us(wake_qpc - last_cap, qpc_freq)
+                } else {
+                    0
+                };
+                let near_boundary = phase_us < margin_us
+                    || phase_us > nominal_period_us.saturating_sub(margin_us);
+                let target_before_pop = if sample_rate == 44_100 || near_boundary {
+                    hw_samples * 2
+                } else {
+                    hw_samples
+                };
+                let avail = cons.slots();
+                if avail > target_before_pop {
+                    discard_samples(&mut cons, avail - target_before_pop);
+                }
+
+                steady_started = true;
+                shared.steady_active.store(true, Ordering::Release);
+                prev_wake_qpc = Some(wake_qpc);
+                telemetry.set_state(DriverState::Running);
+            }
+            continue;
+        }
+
+        // Record capture ring-buffer fill depth (in frames) before trimming/popping.
+        telemetry.record_capture_rb_frames((cons.slots() / 2) as u32);
+
+        // Drift safeguard: if capture ring buffer builds up > 4 periods, trim 1 period
+        // to bound worst-case latency when devices do not share a hardware clock.
+        if cons.slots() > hw_samples * 4 {
+            discard_samples(&mut cons, hw_samples);
+            telemetry.inc_capture_drift_trim();
         }
 
         let in_offset = sub_idx * hw_samples;
         let in_slice = &mut stage_in[in_offset..in_offset + hw_samples];
         let got_full = pop_samples_or_zero(&mut cons, in_slice);
-        if !got_full && warmed_up {
-            telemetry.inc_capture_xrun();
+        if !got_full {
+            telemetry.inc_capture_underflow();
         }
-        warmed_up = true;
 
         let (in_peak_l, in_peak_r) = stereo_peaks_i16(in_slice);
 
@@ -837,8 +899,13 @@ impl AudioBackend for WasapiExclusiveBackend {
 
         let hw_period_frames = render_buffer_frames;
         let callback_frames = hw_period_frames * config.buffer_multiplier;
-        // Input path: capture period + ~half-period anti-phase priming margin.
-        let input_latency_frames = capture_buffer_frames + (hw_period_frames / 2);
+        // Input path: capture period + extra cushion for 44.1 kHz USB 1.1 frame-beat jitter
+        // or ~half-period phase separation margin at 48 kHz.
+        let input_latency_frames = if config.sample_rate == 44_100 {
+            capture_buffer_frames + hw_period_frames
+        } else {
+            capture_buffer_frames + (hw_period_frames / 2)
+        };
         // Output path: 1 hardware period when multiplier == 1, plus staging FIFO when > 1.
         let output_latency_frames = render_buffer_frames * config.buffer_multiplier;
         let estimated_roundtrip_ms =
