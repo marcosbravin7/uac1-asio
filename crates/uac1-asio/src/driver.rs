@@ -19,7 +19,7 @@ use std::thread;
 use uac1_engine::config::{MAX_BUFFER_MULTIPLIER, MIN_BUFFER_MULTIPLIER};
 use uac1_engine::{
     AudioBackend, AudioCallback, DriverConfig, EndpointFlow, MixInStreamConfig, StreamConfig,
-    StreamEvents, TelemetryBlock, WasapiExclusiveBackend, probe_exclusive_period_frames,
+    StreamEvents, TelemetrySink, WasapiExclusiveBackend, probe_exclusive_period_frames,
     resolve_endpoint,
 };
 use windows::Win32::Foundation::HMODULE;
@@ -270,7 +270,7 @@ struct DriverInner {
     last_error: String,
     prepared: Option<PreparedBuffers>,
     backend: Option<WasapiExclusiveBackend>,
-    telemetry: Arc<TelemetryBlock>,
+    telemetry: TelemetrySink,
 }
 
 impl DriverInner {
@@ -288,7 +288,7 @@ impl DriverInner {
             last_error: String::new(),
             prepared: None,
             backend: Some(WasapiExclusiveBackend::default()),
-            telemetry: Arc::new(TelemetryBlock::new()),
+            telemetry: TelemetrySink::shared_or_local(),
         }
     }
 
@@ -869,7 +869,7 @@ impl AsioDriver {
             buffer_multiplier,
             mix_in,
         };
-        let telemetry = Arc::clone(&inner.telemetry);
+        let telemetry = inner.telemetry.clone();
 
         match backend.start(stream_cfg, callback, telemetry, events) {
             Ok(info) => {

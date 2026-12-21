@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use crate::error::Result;
-use crate::telemetry::TelemetryBlock;
+use crate::ipc::TelemetrySink;
 
 /// Optional desktop loopback mix-in configuration for a stream.
 #[derive(Debug, Clone)]
@@ -82,7 +82,7 @@ pub trait AudioBackend {
         &mut self,
         config: StreamConfig,
         callback: C,
-        telemetry: Arc<TelemetryBlock>,
+        telemetry: TelemetrySink,
         events: Arc<dyn StreamEvents>,
     ) -> Result<StreamInfo>;
 

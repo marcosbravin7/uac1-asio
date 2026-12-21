@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use clap::{Parser, ValueEnum};
 use uac1_engine::{
     AudioBackend, AudioCallback, DriverState, EndpointFlow, MixInStreamConfig, StreamConfig,
-    StreamEvents, TelemetryBlock, WasapiExclusiveBackend, enumerate_endpoints, resolve_endpoint,
+    StreamEvents, TelemetrySink, WasapiExclusiveBackend, enumerate_endpoints, resolve_endpoint,
 };
 
 /// Phase 0 3 ms full-duplex WASAPI Exclusive benchmark for `uac1-asio`.
@@ -277,7 +277,7 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
     println!("  Duration:          {} s", cli.duration);
     println!();
 
-    let telemetry = Arc::new(TelemetryBlock::new());
+    let telemetry = TelemetrySink::local();
     let events = Arc::new(BenchEvents::new());
     let callback = BenchCallback::new(cli.mode, cli.gain, cli.mono_in, cli.sample_rate);
     let mut backend = WasapiExclusiveBackend::default();
@@ -297,7 +297,7 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
                 mix_in: mix_in_cfg,
             },
             callback,
-            Arc::clone(&telemetry),
+            telemetry.clone(),
             Arc::clone(&events) as Arc<dyn StreamEvents>,
         )
         .map_err(|e| e.to_string())?;

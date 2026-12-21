@@ -5,8 +5,6 @@
 //! works even with virtual audio cables that dislike `LOOPBACK | EVENTCALLBACK`,
 //! and automatically recovers if the loopback endpoint disconnects or changes format.
 
-use std::sync::Arc;
-
 use rtrb::Producer;
 use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Media::Audio::{
@@ -25,6 +23,7 @@ use crate::dsp::{
     decode_interleaved_to_stereo_f32,
 };
 use crate::error::{EngineError, Result};
+use crate::ipc::TelemetrySink;
 use crate::telemetry::TelemetryBlock;
 
 /// Fixed ring-buffer capacity in interleaved stereo `f32` samples (`8_192` frames ≈ 170 ms @ 48 kHz).
@@ -259,7 +258,7 @@ pub(crate) fn loopback_thread_main(
     target_sample_rate: u32,
     stop_event: HANDLE,
     mut prod: Producer<f32>,
-    telemetry: Arc<TelemetryBlock>,
+    telemetry: TelemetrySink,
 ) {
     let Ok(_com) = ComGuard::init_mta() else {
         telemetry.set_mix_in_active(false);

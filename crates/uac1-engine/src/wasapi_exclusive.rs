@@ -39,7 +39,8 @@ use crate::devices::{ComGuard, OwnedHandle, build_pcm16_stereo_format, open_devi
 use crate::dsp::{apply_stereo_ramp, mix_loopback_into_i16};
 use crate::error::{EngineError, Result};
 use crate::loopback::{LOOPBACK_PRIME_MS, LOOPBACK_RB_CAPACITY_SAMPLES, loopback_thread_main};
-use crate::telemetry::{DriverState, TelemetryBlock};
+use crate::ipc::TelemetrySink;
+use crate::telemetry::DriverState;
 
 /// Fixed SPSC ring-buffer capacity in interleaved `i16` samples.
 ///
@@ -359,7 +360,7 @@ fn capture_thread_main(
     sample_rate: u32,
     mut prod: Producer<i16>,
     shared: Arc<SharedEvents>,
-    telemetry: Arc<TelemetryBlock>,
+    telemetry: TelemetrySink,
     events: Arc<dyn StreamEvents>,
     ready_tx: mpsc::SyncSender<Result<u32>>,
 ) {
@@ -529,7 +530,7 @@ fn render_thread_main<C: AudioCallback>(
     mut cons: Consumer<i16>,
     mut loopback_cons: Option<Consumer<f32>>,
     shared: Arc<SharedEvents>,
-    telemetry: Arc<TelemetryBlock>,
+    telemetry: TelemetrySink,
     events: Arc<dyn StreamEvents>,
     ready_tx: mpsc::SyncSender<Result<u32>>,
 ) {
@@ -891,7 +892,7 @@ impl AudioBackend for WasapiExclusiveBackend {
         &mut self,
         config: StreamConfig,
         callback: C,
-        telemetry: Arc<TelemetryBlock>,
+        telemetry: TelemetrySink,
         events: Arc<dyn StreamEvents>,
     ) -> Result<StreamInfo> {
         if self.session.is_some() {
@@ -920,7 +921,7 @@ impl AudioBackend for WasapiExclusiveBackend {
         let (ren_ready_tx, ren_ready_rx) = mpsc::sync_channel::<Result<u32>>(1);
 
         let cap_shared = Arc::clone(&shared);
-        let cap_tel = Arc::clone(&telemetry);
+        let cap_tel = telemetry.clone();
         let cap_events = Arc::clone(&events);
         let cap_id = config.capture_device_id.clone();
         let sr = config.sample_rate;
@@ -940,7 +941,7 @@ impl AudioBackend for WasapiExclusiveBackend {
                 let (lb_prod, lb_cons) = RingBuffer::<f32>::new(LOOPBACK_RB_CAPACITY_SAMPLES);
                 let lb_id = mix.loopback_device_id.clone();
                 let lb_shared = Arc::clone(&shared);
-                let lb_tel = Arc::clone(&telemetry);
+                let lb_tel = telemetry.clone();
                 let sr = config.sample_rate;
                 let handle = thread::Builder::new()
                     .name("uac1-loopback".into())
@@ -953,7 +954,7 @@ impl AudioBackend for WasapiExclusiveBackend {
         };
 
         let ren_shared = Arc::clone(&shared);
-        let ren_tel = Arc::clone(&telemetry);
+        let ren_tel = telemetry.clone();
         let ren_events = Arc::clone(&events);
         let ren_id = config.render_device_id.clone();
         let mult = config.buffer_multiplier;
