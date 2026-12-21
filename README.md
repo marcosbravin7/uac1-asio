@@ -6,14 +6,20 @@ No kernel-mode `.sys` driver, no Test Signing Mode, no EV code-signing certifica
 
 ---
 
+## Installation Guide & Documentation
+
+Download prebuilt Windows x64 binaries from **[GitHub Releases](https://github.com/marcosbravin7/uac1-asio/releases)**, or read the full guides for installation, Loopback Mode vs. Shared Mode, DAW setup (Ableton Live, REAPER, FL Studio, standalone amp sims), troubleshooting, and technical architecture in the **[GitHub Wiki](https://github.com/marcosbravin7/uac1-asio/wiki)** (source pages in [`docs/wiki/`](docs/wiki/)).
+
+---
+
 ## Verified Performance (Behringer UM2, Windows 11 24H2)
 
-| Host / Mode | Sample Rate | Buffer | Latency | XRuns |
-| :--- | :--- | :--- | :--- | :--- |
-| **Ableton Live 12** (Exclusive) | `48000 Hz` | `144` samples (`3.00 ms`) | **`4.50 ms` in / `4.00 ms` out** (`8.50 ms` total) | Clean live monitoring |
-| `uac1-bench` (Exclusive + Loopback) | `48000 Hz` | `144` frames (`3.00 ms`) | `7.50 ms` est. RT (excl. ~1 ms USB framing) | **`0 / 0 / 0`** (cap / ren / lb) |
-| `uac1-bench` (Exclusive) | `44100 Hz` | `441` frames (`10.00 ms`) | `24.99 ms` est. RT | **`0 / 0`** (cap / ren) |
-| `uac1-bench` (Shared fallback) | `48000 Hz` | `480` frames (`10.00 ms`) | `30.00 ms` est. RT | **`0 / 0`** (cap / ren) |
+| Host / Mode | Sample Rate | Buffer | Latency |
+| :--- | :--- | :--- | :--- |
+| **Ableton Live 12** (Exclusive) | `48000 Hz` | `144` samples (`3.00 ms`) | **`4.50 ms` in / `4.00 ms` out** (`8.50 ms` total) |
+| `uac1-bench` (Exclusive + Loopback) | `48000 Hz` | `144` frames (`3.00 ms`) | `7.50 ms` est. RT (excl. ~1 ms USB framing) |
+| `uac1-bench` (Exclusive) | `44100 Hz` | `441` frames (`10.00 ms`) | `24.99 ms` est. RT |
+| `uac1-bench` (Shared fallback) | `48000 Hz` | `480` frames (`10.00 ms`) | `30.00 ms` est. RT |
 
 > **Why `10.00 ms` at `44.1 kHz`?** USB 1.1 Full-Speed operates on `1.000 ms` isochronous frames. `48 kHz` aligns cleanly at `48` samples/ms (`3.00 ms` = `144` frames), whereas `44.1 kHz` (`44.1` samples/ms) triggers continuous `usbaudio.sys` `DATA_DISCONTINUITY` packet drops at `3 ms` and locks cleanly at `10.00 ms` (`441` frames).
 
@@ -100,12 +106,6 @@ To uninstall cleanly (in an Administrator PowerShell):
 .\target\release\asio-test-host.exe --duration 5 --sample-rate 48000 --subset
 .\target\release\asio-test-host.exe --registered --duration 5 --subset
 ```
-
----
-
-## Documentation
-
-Full guides for installation, Loopback Mode vs. Shared Mode, DAW setup (Ableton Live, REAPER, FL Studio, standalone amp sims), troubleshooting, and technical architecture are available in the **[GitHub Wiki](https://github.com/marcosbravin7/uac1-asio/wiki)** (source pages in [`docs/wiki/`](docs/wiki/)).
 
 ---
 
