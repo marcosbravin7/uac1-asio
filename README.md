@@ -8,6 +8,12 @@ Thats what has inspired this project, as consumers we should be able to use our 
 
 ---
 
+
+## Installation Guide & Documentation
+
+Download prebuilt Windows x64 binaries from **[GitHub Releases](https://github.com/marcosbravin7/uac1-asio/releases)**, or read the full guides for **[installation](github.com/marcosbravin7/uac1-asio/wiki/Installation-and-Setup)**, Loopback Mode vs. Shared Mode, DAW setup (Ableton Live, REAPER, FL Studio, standalone amp sims), troubleshooting, and technical architecture in the **[GitHub Wiki](https://github.com/marcosbravin7/uac1-asio/wiki)** (source pages in [`docs/wiki/`](docs/wiki/)).
+
+---
 ## Key Technical and Architectural Decisions
 For windows drivers, the only realistic choices of language where Rust or C++, and I wanted to learn a bit of it (and the agents love it!). 
 
@@ -30,13 +36,7 @@ To check which of your devices are compatible run
 ```powershell
 .\target\release\uac1-bench.exe --list
 ```
----
 
-## Installation Guide & Documentation
-
-Download prebuilt Windows x64 binaries from **[GitHub Releases](https://github.com/marcosbravin7/uac1-asio/releases)**, or read the full guides for installation, Loopback Mode vs. Shared Mode, DAW setup (Ableton Live, REAPER, FL Studio, standalone amp sims), troubleshooting, and technical architecture in the **[GitHub Wiki](https://github.com/marcosbravin7/uac1-asio/wiki)** (source pages in [`docs/wiki/`](docs/wiki/)).
-
----
 
 ## Verified Performance (Behringer UM2, Windows 11 24H2)
 
