@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/uac1-engine",
     "crates/uac1-bench",
+    "crates/uac1-asio",
 ]
 
 [workspace.package]

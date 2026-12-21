@@ -244,6 +244,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "uac1-asio"
+version = "0.1.0"
+dependencies = [
+ "uac1-engine",
+ "windows",
+]
+
+[[package]]
 name = "uac1-bench"
 version = "0.1.0"
 dependencies = [

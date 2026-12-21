@@ -1,0 +1,20 @@
+[package]
+name = "uac1-asio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Clean-room 64-bit Windows IASIO COM driver DLL backed by uac1-engine"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+uac1-engine = { path = "../uac1-engine" }
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
