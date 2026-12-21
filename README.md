@@ -1,6 +1,6 @@
 # uac1-asio
 
-A modern, low-latency, pure user-mode 64-bit Windows ASIO driver written in Rust for **USB Audio Class 1.0 (UAC1)** interfaces — built and verified on the **Behringer U-Phoria UM2** (PCM2902 , Coolaudio V2902 chips) running over Microsoft's inbox `usbaudio.sys`.
+A modern, low-latency, pure user-mode 64-bit Windows ASIO driver written in Rust for **USB Audio Class 1.0 (UAC1)** interfaces — built and verified on the **Behringer U-Phoria UM2** (PCM2902 , Coolaudio V2902 chips) running over Microsoft's inbox `usbaudio.sys`. 
 
 These cards have been neglected by behringer, as nowadays they tell you to use ASIO4ALL which isn't optimal at all for a discrete audio interface (I couldnt get anything less than 30ms of latency, actually unusable!). The last driver they made was Behringer USB Audio Driver v2.8.4 , released in I think 2010. It works substancially better than ASIO4ALL but as you can imagine it has its flaws and you have to get it from some dodgy sources.
 
@@ -17,7 +17,19 @@ Having a non-exclusivity mode was a huge priority for me, as I often use my DAW 
 
 Messing with the settings in a config file is a pain in the ass, so it was opted to make a GUI with eframe.
 
+---
 
+## Compatibilty
+
+It hasn't been tested but it should work in other cards that have the same chips, like UCA202, UCA222, UFO202, older U-Phoria/Xenyx USB mixers (e.g., Xenyx Q502USB / Q802USB / Q1002USB / 302USB), Guitar Link UCG102.
+
+Also MAYBE on Alesis MultiMix USB (16-bit models), Mackie/Alto/Peavey/Yamaha compact USB mixers that expose a 2-in/2-out USB Audio CODEC, generic eBay/AliExpress PCM290x interfaces, USB phono/cassette capture boxes, and many older USB guitar cables/headsets.
+
+To check which of your devices are compatible run 
+
+```powershell
+.\target\release\uac1-bench.exe --list
+```
 ---
 
 ## Installation Guide & Documentation
