@@ -1,8 +1,22 @@
 # uac1-asio
 
-A modern, low-latency, pure user-mode 64-bit Windows ASIO driver written in Rust for **USB Audio Class 1.0 (UAC1)** interfaces — built and verified on the **Behringer U-Phoria UM2** (`VID_08BB&PID_2902`, Coolaudio V2902 / TI PCM2902) running over Microsoft's inbox `usbaudio.sys`.
+A modern, low-latency, pure user-mode 64-bit Windows ASIO driver written in Rust for **USB Audio Class 1.0 (UAC1)** interfaces — built and verified on the **Behringer U-Phoria UM2** (PCM2902 , Coolaudio V2902 chips) running over Microsoft's inbox `usbaudio.sys`.
 
-No kernel-mode `.sys` driver, no Test Signing Mode, no EV code-signing certificate, and no legacy Ploytec driver or ASIO4ALL required.
+These cards have been neglected by behringer, as nowadays they tell you to use ASIO4ALL which isn't optimal at all for a discrete audio interface (I couldnt get anything less than 30ms of latency, actually unusable!). The last driver they made was Behringer USB Audio Driver v2.8.4 , released in I think 2010. It works substancially better than ASIO4ALL but as you can imagine it has its flaws and you have to get it from some dodgy sources.
+
+Thats what has inspired this project, as consumers we should be able to use our hardware to it's full potential until it dies, and up to date drivers is a part of that. Shame of behringer for leaving us hanging!
+
+---
+
+## Key Technical and Architectural Decisions
+For windows drivers, the only realistic choices of language where Rust or C++, and I wanted to learn a bit of it (and the agents love it!). 
+
+Custom .sys kernel drivers are way too expensive and complicated, so it was opted to use the default built in usbaudio.sys in event-driven WASAPI, also avoiding kernel stuff.
+
+Having a non-exclusivity mode was a huge priority for me, as I often use my DAW to monitor my instruments and play youtube/spotify/media at the same time to learn a song or practice. This mode should also have low latency to fullfill said purpose, so usual shared mode as Flex-asio offers wouldn't be sufficient. That's why it was opted to add the loopback mode, that does the typical virtual output into input. This was kinda tricky but it ended up performing amazing, adding zero extra latency!
+
+Messing with the settings in a config file is a pain in the ass, so it was opted to make a GUI with eframe.
+
 
 ---
 
