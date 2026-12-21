@@ -51,11 +51,15 @@ uac1-asio/
 Requires **Rust** (`x86_64-pc-windows-msvc`) and **Visual Studio Build Tools (C++ workload + Windows 11 SDK)**.
 
 ```powershell
-# 1. Build all release binaries & run tests
+# 1. Clone the repository
+git clone https://github.com/marcosbravin7/uac1-asio.git
+cd uac1-asio
+
+# 2. Build all release binaries & run tests
 cargo test --workspace
 cargo build --release --workspace
 
-# 2. Register the ASIO driver (in an Administrator PowerShell)
+# 3. Register the ASIO driver (in an Administrator PowerShell)
 .\scripts\register.ps1
 ```
 
@@ -96,6 +100,12 @@ To uninstall cleanly (in an Administrator PowerShell):
 .\target\release\asio-test-host.exe --duration 5 --sample-rate 48000 --subset
 .\target\release\asio-test-host.exe --registered --duration 5 --subset
 ```
+
+---
+
+## Documentation
+
+Full guides for installation, Loopback Mode vs. Shared Mode, DAW setup (Ableton Live, REAPER, FL Studio, standalone amp sims), troubleshooting, and technical architecture are available in the **[GitHub Wiki](https://github.com/marcosbravin7/uac1-asio/wiki)** (source pages in [`docs/wiki/`](docs/wiki/)).
 
 ---
 

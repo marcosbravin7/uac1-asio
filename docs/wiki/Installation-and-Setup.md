@@ -17,7 +17,7 @@
 Clone the repository and run tests + release build:
 
 ```powershell
-git clone https://github.com/<your-user>/uac1-asio.git
+git clone https://github.com/marcosbravin7/uac1-asio.git
 cd uac1-asio
 
 cargo test --workspace
