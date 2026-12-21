@@ -251,7 +251,7 @@ impl PanelApp {
                             EngineMode::Exclusive => "Exclusive",
                             EngineMode::Shared => "Shared",
                         };
-                        format!("{mode_s} · {} kHz · {cb} fr", sr as f32 / 1000.0)
+                        format!("{mode_s} · {} kHz · {cb} samples", sr as f32 / 1000.0)
                     }
                     _ => "Behringer UM2 / USB Audio CODEC".into(),
                 };
@@ -353,17 +353,28 @@ impl PanelApp {
 
                     // Mode toggle
                     ui.label(RichText::new("Mode").color(TEXT_MUTED));
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(
-                            &mut self.draft_config.mode,
-                            EngineMode::Exclusive,
-                            "Exclusive (Low Latency)",
-                        );
-                        ui.selectable_value(
-                            &mut self.draft_config.mode,
-                            EngineMode::Shared,
-                            "Shared (10 ms Non-Excl)",
-                        );
+                    ui.vertical(|ui| {
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(
+                                &mut self.draft_config.mode,
+                                EngineMode::Exclusive,
+                                "Exclusive (Low Latency)",
+                            );
+                            ui.selectable_value(
+                                &mut self.draft_config.mode,
+                                EngineMode::Shared,
+                                "Shared (10 ms Non-Excl)",
+                            );
+                        });
+                        let mode_hint = match self.draft_config.mode {
+                            EngineMode::Exclusive => {
+                                "Locks the UM2 for lowest latency (3 ms @ 48 kHz). Enable Loopback Mode below to hear YouTube/desktop audio simultaneously."
+                            }
+                            EngineMode::Shared => {
+                                "Shares the UM2 with Windows natively (no virtual output needed), at a fixed 10 ms buffer."
+                            }
+                        };
+                        ui.label(RichText::new(mode_hint).size(11.0).color(TEXT_MUTED));
                     });
                     ui.end_row();
 
@@ -391,22 +402,22 @@ impl PanelApp {
                     }
                     ui.end_row();
 
-                    // Buffer multiplier
-                    ui.label(RichText::new("Buffer").color(TEXT_MUTED));
+                    // Buffer size (samples)
+                    ui.label(RichText::new("Buffer (samples)").color(TEXT_MUTED));
                     let base = self.base_period_frames();
                     let rate = if self.draft_config.mode == EngineMode::Shared {
                         48_000
                     } else {
                         self.draft_config.sample_rate
                     };
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         for m in 1_u32..=4 {
                             let frames = base * m;
                             let ms = frames as f64 * 1000.0 / rate as f64;
                             ui.selectable_value(
                                 &mut self.draft_config.buffer_multiplier,
                                 m,
-                                format!("{m}x ({ms:.1}ms)"),
+                                format!("{frames} ({ms:.1}ms)"),
                             );
                         }
                     });
@@ -419,7 +430,7 @@ impl PanelApp {
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
-                RichText::new("Practice Mode (Desktop Loopback Mix-In)")
+                RichText::new("Loopback Mode (Desktop Audio Mix-In)")
                     .strong()
                     .color(Color32::WHITE),
             );
@@ -428,7 +439,7 @@ impl PanelApp {
             if self.draft_config.mode == EngineMode::Shared {
                 ui.label(
                     RichText::new(
-                        "Shared Mode already allows simultaneous YouTube/Spotify playback without loopback routing.",
+                        "Not needed in Shared Mode — Windows already mixes desktop audio into the UM2 natively at 10 ms latency. Switch to Exclusive Mode above for 3 ms latency with Loopback Mode.",
                     )
                     .size(12.0)
                     .color(TEXT_MUTED),
@@ -436,10 +447,16 @@ impl PanelApp {
                 return;
             }
 
-            ui.checkbox(
-                &mut self.draft_config.mix_in.enabled,
-                "Enable Desktop Mix-In (hear Windows audio at 3 ms DAW latency)",
+            ui.label(
+                RichText::new(
+                    "Captures desktop audio (YouTube, Spotify, backing tracks) from a secondary/virtual output and mixes it directly into the UM2's 3 ms Exclusive output — keeping low DAW monitoring latency.",
+                )
+                .size(11.5)
+                .color(TEXT_MUTED),
             );
+            ui.add_space(4.0);
+
+            ui.checkbox(&mut self.draft_config.mix_in.enabled, "Enable Loopback Mode");
             ui.add_space(4.0);
 
             ui.add_enabled_ui(self.draft_config.mix_in.enabled, |ui| {
@@ -751,8 +768,8 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([500.0, 650.0])
-            .with_min_inner_size([460.0, 560.0])
+            .with_inner_size([520.0, 680.0])
+            .with_min_inner_size([480.0, 580.0])
             .with_title(WINDOW_TITLE),
         ..Default::default()
     };

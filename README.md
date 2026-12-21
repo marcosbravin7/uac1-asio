@@ -22,9 +22,9 @@ No kernel-mode `.sys` driver, no Test Signing Mode, no EV code-signing certifica
 ## Key Features
 
 - **Low-Latency Full-Duplex WASAPI Exclusive Engine:** Dedicated `Pro Audio` MMCSS Capture and Render threads with zero heap allocations, zero locks, and zero I/O in the audio path, plus two-step `AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED` handling and warmup phase synchronization.
-- **Practice Mode (Desktop Audio Loopback Mix-In):** Hear YouTube, Spotify, or backing tracks simultaneously while monitoring an instrument through your DAW at `3 ms` — isolated `5 ms` polling WASAPI Loopback thread, 4-point cubic Hermite resampler, PI clock-drift controller (`±500 ppm`), clickless fade-in/out, and transparent soft-clipping limiter.
-- **Control Panel UI (`uac1-panel.exe`):** Standalone `eframe`/`egui` control panel launched directly from your DAW's ASIO **Hardware Setup** button (`IASIO::controlPanel()`). Includes device pickers, Exclusive/Shared toggle, sample rate & buffer multiplier (`1×–4×`), Practice Mode toggle, glitch-free live Mix-In Gain slider, live L/R dBFS meters, XRun counters, and automatic `kAsioResetRequest` on structural changes.
-- **Optional WASAPI Shared Mode Fallback:** Non-exclusive `10 ms` mode when you don't want to lock the interface or route loopback audio.
+- **Loopback Mode (Desktop Audio Mix-In):** Hear YouTube, Spotify, or backing tracks simultaneously while monitoring an instrument through your DAW at `3 ms` — isolated `5 ms` polling WASAPI Loopback thread, 4-point cubic Hermite resampler, PI clock-drift controller (`±500 ppm`), clickless fade-in/out, and transparent soft-clipping limiter.
+- **Control Panel UI (`uac1-panel.exe`):** Standalone `eframe`/`egui` control panel launched directly from your DAW's ASIO **Hardware Setup** button (`IASIO::controlPanel()`). Includes device pickers, Exclusive/Shared toggle, sample rate & buffer size in samples (`144 / 288 / 432 / 576` @ 48 kHz), Loopback Mode toggle, glitch-free live Mix-In Gain slider, live L/R dBFS meters, XRun counters, and automatic `kAsioResetRequest` on structural changes.
+- **Optional WASAPI Shared Mode Fallback:** Non-exclusive `10 ms` mode where Windows natively mixes desktop audio into the UM2 without needing a secondary/virtual loopback output.
 - **Clean-Room `x86_64` `IASIO` COM Server:** Binary-compatible Windows x64 `IASIO` vtable (no proprietary Steinberg ASIO SDK source files included), exposing `ASIOSTInt32LSB` and panic-safe `extern "system"` exports.
 
 ---
@@ -67,11 +67,11 @@ To uninstall cleanly (in an Administrator PowerShell):
 
 ---
 
-## Practice Mode Setup (3 ms DAW + Desktop Audio)
+## Loopback Mode Setup (3 ms DAW + Desktop Audio)
 
 1. Open your DAW's ASIO settings button (launches `uac1-panel.exe` — both `uac1_asio.dll` and `uac1-panel.exe` live side-by-side in `target\release`).
-2. Keep **Mode** on **Exclusive (Low Latency)** at **`48000 Hz (3.0 ms)`**.
-3. Enable **Desktop Mix-In** and pick a secondary/virtual playback device (e.g., **VB-Cable** or an unused virtual endpoint such as *Steam Streaming Speakers*).
+2. Keep **Mode** on **Exclusive (Low Latency)** at **`48000 Hz (3.0 ms)`** *(use **Shared Mode** instead only if you want zero loopback routing and don't mind a fixed 10 ms buffer)*.
+3. Check **Enable Loopback Mode** and pick a secondary/virtual playback device (e.g., **VB-Cable** or an unused virtual endpoint such as *Steam Streaming Speakers*).
 4. In Windows Sound Settings, set that **same device** as Windows' default Output device.
 5. Click **Apply & Reload Driver** (your DAW resets automatically via `kAsioResetRequest`), then adjust **Live Gain** in real time with zero glitches.
 
