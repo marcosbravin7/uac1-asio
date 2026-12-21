@@ -1,5 +1,6 @@
 param(
-    [string]$DllPath = (Join-Path $PSScriptRoot "..\target\release\uac1_asio.dll")
+    [string]$DllPath = (Join-Path $PSScriptRoot "..\target\release\uac1_asio.dll"),
+    [switch]$Build
 )
 
 $ErrorActionPreference = "Stop"
@@ -12,8 +13,24 @@ if (-not $isAdmin) {
     exit 1
 }
 
+if ($Build) {
+    Write-Host "Building release workspace..."
+    Push-Location (Join-Path $PSScriptRoot "..")
+    try {
+        cargo build --release --workspace
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "cargo build --release --workspace failed with exit code $LASTEXITCODE."
+            exit $LASTEXITCODE
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 $resolved = Resolve-Path -Path $DllPath -ErrorAction Stop
-Write-Host "Registering $resolved ..."
+$panelPath = Join-Path (Split-Path -Parent $resolved.Path) "uac1-panel.exe"
+
+Write-Host "Registering $($resolved.Path) ..."
 $proc = Start-Process -FilePath "regsvr32.exe" -ArgumentList @("/s", "`"$($resolved.Path)`"") -Wait -PassThru
 if ($proc.ExitCode -ne 0) {
     Write-Error "regsvr32 failed with exit code $($proc.ExitCode)."
@@ -29,5 +46,11 @@ Get-ItemProperty -Path $asioKey | Select-Object CLSID, Description | Format-List
 
 Write-Host "Registered COM InprocServer32 key:"
 Get-ItemProperty -Path $inprocKey | Select-Object '(default)', ThreadingModel | Format-List
+
+if (Test-Path $panelPath) {
+    Write-Host "Control Panel found: $panelPath"
+} else {
+    Write-Warning "Control Panel not found next to DLL ($panelPath). Run 'cargo build --release -p uac1-panel' so Ableton's Hardware Setup button can launch it."
+}
 
 Write-Host "SUCCESS: 'UAC1 ASIO' is registered and ready for Ableton Live and other x64 DAWs."
