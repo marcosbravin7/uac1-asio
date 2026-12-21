@@ -68,9 +68,9 @@ pub fn frames_to_aligned_hns(frames: u32, sample_rate: u32) -> i64 {
 pub fn stereo_peaks_i16(samples: &[i16]) -> (f32, f32) {
     let mut max_l: i32 = 0;
     let mut max_r: i32 = 0;
-    for pair in samples.chunks_exact(2) {
-        let l = (pair[0] as i32).abs();
-        let r = (pair[1] as i32).abs();
+    for &[l_sample, r_sample] in samples.as_chunks::<2>().0 {
+        let l = (l_sample as i32).abs();
+        let r = (r_sample as i32).abs();
         if l > max_l {
             max_l = l;
         }
