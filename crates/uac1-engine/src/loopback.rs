@@ -42,7 +42,7 @@ const LOOPBACK_POLL_MS: u32 = 5;
 const LOOPBACK_RETRY_MS: u32 = 500;
 
 /// RAII wrapper ensuring `CoTaskMemFree` is called for pointers from `GetMixFormat`.
-struct MixFormatGuard(*mut WAVEFORMATEX);
+pub(crate) struct MixFormatGuard(pub(crate) *mut WAVEFORMATEX);
 
 impl Drop for MixFormatGuard {
     fn drop(&mut self) {
@@ -56,7 +56,7 @@ impl Drop for MixFormatGuard {
 ///
 /// # Safety
 /// `wfx_ptr` must be non-null and point to a valid WASAPI mix format buffer.
-unsafe fn parse_wave_format(wfx_ptr: *const WAVEFORMATEX) -> Result<LoopbackFormat> {
+pub(crate) unsafe fn parse_wave_format(wfx_ptr: *const WAVEFORMATEX) -> Result<LoopbackFormat> {
     if wfx_ptr.is_null() {
         return Err(EngineError::InvalidConfig("null mix format pointer".into()));
     }

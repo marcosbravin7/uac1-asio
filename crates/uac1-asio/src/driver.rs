@@ -18,13 +18,15 @@ use std::thread;
 
 use uac1_engine::config::{MAX_BUFFER_MULTIPLIER, MIN_BUFFER_MULTIPLIER};
 use uac1_engine::{
-    AudioBackend, AudioCallback, DriverConfig, EndpointFlow, MixInStreamConfig, StreamConfig,
-    StreamEvents, TelemetrySink, WasapiExclusiveBackend, probe_exclusive_period_frames,
-    resolve_endpoint,
+    AudioBackend, AudioCallback, DriverConfig, EndpointFlow, EngineMode, MixInStreamConfig,
+    OwnedHandle, StreamConfig, StreamEvents, StreamInfo, TelemetrySink, WasapiExclusiveBackend,
+    WasapiSharedBackend, create_config_changed_event, probe_exclusive_period_frames,
+    probe_shared_device, resolve_endpoint,
 };
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{HMODULE, WAIT_OBJECT_0};
 use windows::Win32::System::LibraryLoader::GetModuleFileNameW;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
 
 use crate::asio_abi::{
     ASE_HW_MALFUNCTION, ASE_INVALID_MODE, ASE_INVALID_PARAMETER, ASE_NO_CLOCK, ASE_NOT_PRESENT,
@@ -90,6 +92,91 @@ impl SharedPosition {
     }
 }
 
+enum ActiveBackend {
+    Exclusive(WasapiExclusiveBackend),
+    Shared(WasapiSharedBackend),
+}
+
+impl ActiveBackend {
+    fn start<C: AudioCallback>(
+        &mut self,
+        config: StreamConfig,
+        callback: C,
+        telemetry: TelemetrySink,
+        events: Arc<dyn StreamEvents>,
+    ) -> uac1_engine::Result<StreamInfo> {
+        match self {
+            Self::Exclusive(b) => b.start(config, callback, telemetry, events),
+            Self::Shared(b) => b.start(config, callback, telemetry, events),
+        }
+    }
+
+    fn stop(&mut self) -> uac1_engine::Result<()> {
+        match self {
+            Self::Exclusive(b) => b.stop(),
+            Self::Shared(b) => b.stop(),
+        }
+    }
+}
+
+struct ConfigWatcher {
+    stop_event: Arc<OwnedHandle>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl ConfigWatcher {
+    fn spawn(callbacks: AsioCallbacks, reset_guard: Arc<AtomicBool>) -> Option<Self> {
+        let stop_raw = unsafe { CreateEventW(None, true, false, None) }.ok()?;
+        let stop_event = Arc::new(OwnedHandle(stop_raw));
+        let cfg_event = create_config_changed_event().ok()?;
+
+        let stop_wait = Arc::clone(&stop_event);
+        let msg_cb = callbacks.asio_message;
+        let thread = thread::Builder::new()
+            .name("uac1-asio-cfgwatch".into())
+            .spawn(move || {
+                let stop_wait = stop_wait;
+                let cfg_event = cfg_event;
+                let handles = [stop_wait.0, cfg_event.0];
+                loop {
+                    let wait = unsafe { WaitForMultipleObjects(&handles, false, u32::MAX) };
+                    if wait == WAIT_OBJECT_0 {
+                        break;
+                    }
+                    if reset_guard.load(Ordering::Acquire)
+                        && let Some(cb) = msg_cb
+                    {
+                        unsafe {
+                            cb(
+                                K_ASIO_RESET_REQUEST,
+                                0,
+                                core::ptr::null_mut(),
+                                core::ptr::null_mut(),
+                            );
+                        }
+                    }
+                }
+            })
+            .ok()?;
+
+        Some(Self {
+            stop_event,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for ConfigWatcher {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = SetEvent(self.stop_event.0);
+        }
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
+        }
+    }
+}
+
 /// Heap-pinned double buffers for up to 2 input + 2 output `ASIOSTInt32LSB` channels.
 struct PreparedBuffers {
     buffer_multiplier: u32,
@@ -98,6 +185,7 @@ struct PreparedBuffers {
     callbacks: AsioCallbacks,
     use_time_info: bool,
     reset_guard: Arc<AtomicBool>,
+    _cfg_watcher: Option<ConfigWatcher>,
 }
 
 impl PreparedBuffers {
@@ -269,7 +357,7 @@ struct DriverInner {
     output_latency_frames: i32,
     last_error: String,
     prepared: Option<PreparedBuffers>,
-    backend: Option<WasapiExclusiveBackend>,
+    backend: Option<ActiveBackend>,
     telemetry: TelemetrySink,
 }
 
@@ -287,7 +375,7 @@ impl DriverInner {
             output_latency_frames: 144,
             last_error: String::new(),
             prepared: None,
-            backend: Some(WasapiExclusiveBackend::default()),
+            backend: Some(ActiveBackend::Exclusive(WasapiExclusiveBackend::default())),
             telemetry: TelemetrySink::shared_or_local(),
         }
     }
@@ -349,20 +437,47 @@ impl AsioDriver {
                 }
             };
 
-        let sample_rate = config.sample_rate;
-        let hw_period_frames = match probe_exclusive_period_frames(&ren_ep.id, sample_rate) {
-            Ok(frames) => frames,
-            Err(e) => {
-                inner.set_error(format!(
-                    "failed to probe Exclusive period on '{}' at {sample_rate} Hz: {e}",
-                    ren_ep.friendly_name
-                ));
-                return ASIO_FALSE;
+        let (sample_rate, hw_period_frames, backend) = match config.mode {
+            EngineMode::Exclusive => {
+                let rate = config.sample_rate;
+                let frames = match probe_exclusive_period_frames(&ren_ep.id, rate) {
+                    Ok(frames) => frames,
+                    Err(e) => {
+                        inner.set_error(format!(
+                            "failed to probe Exclusive period on '{}' at {rate} Hz: {e}",
+                            ren_ep.friendly_name
+                        ));
+                        return ASIO_FALSE;
+                    }
+                };
+                (
+                    rate,
+                    frames,
+                    ActiveBackend::Exclusive(WasapiExclusiveBackend::default()),
+                )
+            }
+            EngineMode::Shared => {
+                let probe = match probe_shared_device(&ren_ep.id) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        inner.set_error(format!(
+                            "failed to probe Shared format on '{}': {e}",
+                            ren_ep.friendly_name
+                        ));
+                        return ASIO_FALSE;
+                    }
+                };
+                (
+                    probe.sample_rate,
+                    probe.period_frames,
+                    ActiveBackend::Shared(WasapiSharedBackend::default()),
+                )
             }
         };
 
-        // Optional Practice Mode loopback mix-in: degrade gracefully if device is missing.
-        let loopback_device_id = if config.mix_in.enabled {
+        // Optional Practice Mode loopback mix-in (Exclusive mode only):
+        // degrade gracefully if device is missing so the DAW always opens cleanly.
+        let loopback_device_id = if config.mode == EngineMode::Exclusive && config.mix_in.enabled {
             config
                 .mix_in
                 .loopback_device_id
@@ -375,12 +490,15 @@ impl AsioDriver {
         };
 
         let mult = config.buffer_multiplier;
+        let mode = config.mode;
         inner.capture_device_id = cap_ep.id;
         inner.render_device_id = ren_ep.id;
         inner.loopback_device_id = loopback_device_id;
         inner.sample_rate = sample_rate;
         inner.hw_period_frames = hw_period_frames;
         inner.config = config;
+        inner.backend = Some(backend);
+        inner.telemetry.set_active_mode(mode);
         inner.update_default_latencies(mult);
         inner.last_error.clear();
         inner.phase = DriverPhase::Initialized;
@@ -503,10 +621,21 @@ impl AsioDriver {
         if inner.phase == DriverPhase::Unloaded {
             return ASE_NOT_PRESENT;
         }
-        if parse_supported_rate(sample_rate).is_some() {
-            ASE_OK
-        } else {
-            ASE_NO_CLOCK
+        match inner.config.mode {
+            EngineMode::Exclusive => {
+                if parse_supported_rate(sample_rate).is_some() {
+                    ASE_OK
+                } else {
+                    ASE_NO_CLOCK
+                }
+            }
+            EngineMode::Shared => {
+                if (sample_rate - inner.sample_rate as f64).abs() <= 0.5 {
+                    ASE_OK
+                } else {
+                    ASE_NO_CLOCK
+                }
+            }
         }
     }
 
@@ -542,6 +671,13 @@ impl AsioDriver {
         }
         if inner.phase == DriverPhase::Running {
             return ASE_INVALID_MODE;
+        }
+        if inner.config.mode == EngineMode::Shared {
+            return if (sample_rate - inner.sample_rate as f64).abs() <= 0.5 {
+                ASE_OK
+            } else {
+                ASE_NO_CLOCK
+            };
         }
         if new_rate == inner.sample_rate {
             return ASE_OK;
@@ -794,13 +930,17 @@ impl AsioDriver {
                 ) == 1
             });
 
+        let reset_guard = Arc::new(AtomicBool::new(true));
+        let cfg_watcher = ConfigWatcher::spawn(host_cbs, Arc::clone(&reset_guard));
+
         inner.prepared = Some(PreparedBuffers {
             buffer_multiplier: mult,
             in_bufs,
             out_bufs,
             callbacks: host_cbs,
             use_time_info,
-            reset_guard: Arc::new(AtomicBool::new(true)),
+            reset_guard,
+            _cfg_watcher: cfg_watcher,
         });
         inner.update_default_latencies(mult);
         inner.phase = DriverPhase::Prepared;

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 use clap::{Parser, ValueEnum};
 use uac1_engine::{
     AudioBackend, AudioCallback, DriverState, EndpointFlow, MixInStreamConfig, StreamConfig,
-    StreamEvents, TelemetrySink, WasapiExclusiveBackend, enumerate_endpoints, resolve_endpoint,
+    StreamEvents, TelemetrySink, WasapiExclusiveBackend, WasapiSharedBackend, enumerate_endpoints,
+    resolve_endpoint,
 };
 
 /// Phase 0 3 ms full-duplex WASAPI Exclusive benchmark for `uac1-asio`.
@@ -61,6 +62,10 @@ struct Cli {
     /// In passthrough mode, mirror input channel 1 (Mic/Line) or 2 (Inst) to both L & R outputs.
     #[arg(long)]
     mono_in: Option<u8>,
+
+    /// Use optional WASAPI Shared Mode fallback (10 ms non-exclusive) instead of Exclusive.
+    #[arg(long)]
+    shared: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -280,27 +285,44 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
     let telemetry = TelemetrySink::local();
     let events = Arc::new(BenchEvents::new());
     let callback = BenchCallback::new(cli.mode, cli.gain, cli.mono_in, cli.sample_rate);
-    let mut backend = WasapiExclusiveBackend::default();
+    let mut excl_backend = WasapiExclusiveBackend::default();
+    let mut shared_backend = WasapiSharedBackend::default();
 
-    let mix_in_cfg = mix_in_ep.as_ref().map(|ep| MixInStreamConfig {
-        loopback_device_id: ep.id.clone(),
-        initial_gain: mix_gain,
-    });
+    let mix_in_cfg = if cli.shared {
+        None
+    } else {
+        mix_in_ep.as_ref().map(|ep| MixInStreamConfig {
+            loopback_device_id: ep.id.clone(),
+            initial_gain: mix_gain,
+        })
+    };
+    let stream_cfg = StreamConfig {
+        capture_device_id: capture_ep.id,
+        render_device_id: render_ep.id,
+        sample_rate: cli.sample_rate,
+        buffer_multiplier: cli.buffer_multiplier,
+        mix_in: mix_in_cfg,
+    };
 
-    let info = backend
-        .start(
-            StreamConfig {
-                capture_device_id: capture_ep.id,
-                render_device_id: render_ep.id,
-                sample_rate: cli.sample_rate,
-                buffer_multiplier: cli.buffer_multiplier,
-                mix_in: mix_in_cfg,
-            },
-            callback,
-            telemetry.clone(),
-            Arc::clone(&events) as Arc<dyn StreamEvents>,
-        )
-        .map_err(|e| e.to_string())?;
+    let info = if cli.shared {
+        shared_backend
+            .start(
+                stream_cfg,
+                callback,
+                telemetry.clone(),
+                Arc::clone(&events) as Arc<dyn StreamEvents>,
+            )
+            .map_err(|e| e.to_string())?
+    } else {
+        excl_backend
+            .start(
+                stream_cfg,
+                callback,
+                telemetry.clone(),
+                Arc::clone(&events) as Arc<dyn StreamEvents>,
+            )
+            .map_err(|e| e.to_string())?
+    };
 
     let nominal_period_us = info.hw_period_frames as f64 * 1_000_000.0 / info.sample_rate as f64;
     let hw_period_ms = nominal_period_us / 1_000.0;
@@ -376,7 +398,11 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
         );
     }
 
-    let _ = backend.stop();
+    if cli.shared {
+        let _ = shared_backend.stop();
+    } else {
+        let _ = excl_backend.stop();
+    }
     let final_snap = telemetry.snapshot();
     let total_xruns = final_snap.capture_xruns + final_snap.render_xruns;
     let invalidated = events.invalidated.load(Ordering::Acquire)

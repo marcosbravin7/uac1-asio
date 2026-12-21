@@ -122,7 +122,7 @@ impl Drop for ComGuard {
 }
 
 /// RAII wrapper for a Win32 `HANDLE` that closes it on drop.
-pub(crate) struct OwnedHandle(pub(crate) HANDLE);
+pub struct OwnedHandle(pub HANDLE);
 
 // Safety: Win32 event handles are thread-safe kernel objects and may be moved
 // or waited on across threads.

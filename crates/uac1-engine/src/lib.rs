@@ -13,6 +13,7 @@ pub mod ipc;
 pub mod loopback;
 pub mod telemetry;
 pub mod wasapi_exclusive;
+pub mod wasapi_shared;
 
 pub use backend::{
     AudioBackend, AudioCallback, MixInStreamConfig, NoopStreamEvents, StreamConfig, StreamEvents,
@@ -20,7 +21,7 @@ pub use backend::{
 };
 pub use config::{DriverConfig, EngineMode, MixInConfig};
 pub use devices::{
-    AudioEndpointInfo, EndpointFlow, build_pcm16_stereo_format, enumerate_endpoints,
+    AudioEndpointInfo, EndpointFlow, OwnedHandle, build_pcm16_stereo_format, enumerate_endpoints,
     resolve_endpoint,
 };
 pub use dsp::{
@@ -37,3 +38,4 @@ pub use telemetry::{DriverState, TelemetryBlock, TelemetrySnapshot};
 pub use wasapi_exclusive::{
     WasapiExclusiveBackend, probe_exclusive_period_frames, target_exclusive_period_hns,
 };
+pub use wasapi_shared::{SharedDeviceProbe, WasapiSharedBackend, probe_shared_device};
