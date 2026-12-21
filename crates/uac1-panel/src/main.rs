@@ -563,23 +563,11 @@ impl PanelApp {
 
         card_frame().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new("Live Diagnostics")
-                        .strong()
-                        .color(Color32::WHITE),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enabled = self.shm.is_some();
-                    if ui
-                        .add_enabled(enabled, egui::Button::new("Reset Stats"))
-                        .clicked()
-                        && let Some(ref region) = self.shm
-                    {
-                        region.telemetry().reset_stats();
-                    }
-                });
-            });
+            ui.label(
+                RichText::new("Levels & Status")
+                    .strong()
+                    .color(Color32::WHITE),
+            );
             ui.add_space(6.0);
 
             draw_meter_bar(ui, "IN  1", self.meter_in_l);
@@ -590,25 +578,19 @@ impl PanelApp {
 
             ui.add_space(8.0);
             if let Some(s) = snap {
-                let dmin = s
-                    .callback_delta_min_us
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|| "-".into());
                 let sr = s.sample_rate.max(1) as f64;
                 let in_ms = s.input_latency_frames as f64 * 1000.0 / sr;
                 let out_ms = s.output_latency_frames as f64 * 1000.0 / sr;
-                let total_xruns = s.capture_xruns + s.render_xruns + s.loopback_xruns;
-                let xrun_color = if total_xruns == 0 {
-                    STATUS_OK
-                } else {
-                    STATUS_WARN
-                };
 
                 egui::Grid::new("diag_grid")
                     .num_columns(2)
                     .spacing([14.0, 4.0])
                     .show(ui, |ui| {
-                        ui.label(RichText::new("Latency (in / out)").color(TEXT_MUTED).size(12.0));
+                        ui.label(
+                            RichText::new("Latency (in / out)")
+                                .color(TEXT_MUTED)
+                                .size(12.0),
+                        );
                         ui.label(
                             RichText::new(format!(
                                 "{in_ms:.2} ms ({}) / {out_ms:.2} ms ({})",
@@ -619,59 +601,27 @@ impl PanelApp {
                         );
                         ui.end_row();
 
-                        ui.label(RichText::new("Callback delta").color(TEXT_MUTED).size(12.0));
                         ui.label(
-                            RichText::new(format!(
-                                "{dmin} / {:.0} / {} us",
-                                s.callback_delta_avg_us, s.callback_delta_max_us
-                            ))
-                            .monospace()
-                            .size(12.0),
+                            RichText::new("Loopback stream")
+                                .color(TEXT_MUTED)
+                                .size(12.0),
                         );
-                        ui.end_row();
-
-                        ui.label(RichText::new("DSP exec time").color(TEXT_MUTED).size(12.0));
-                        ui.label(
-                            RichText::new(format!(
-                                "{:.1} / {} us",
-                                s.callback_exec_avg_us, s.callback_exec_max_us
-                            ))
-                            .monospace()
-                            .size(12.0),
-                        );
-                        ui.end_row();
-
-                        ui.label(RichText::new("XRuns (cap / ren / lb)").color(TEXT_MUTED).size(12.0));
-                        ui.label(
-                            RichText::new(format!(
-                                "{} (d={} o={} u={} t={}) / {} / {}",
-                                s.capture_xruns,
-                                s.capture_discontinuities,
-                                s.capture_overruns,
-                                s.capture_underflows,
-                                s.capture_drift_trims,
-                                s.render_xruns,
-                                s.loopback_xruns
-                            ))
-                            .monospace()
-                            .size(12.0)
-                            .color(xrun_color),
-                        );
-                        ui.end_row();
-
-                        ui.label(RichText::new("Loopback stream").color(TEXT_MUTED).size(12.0));
                         ui.label(
                             RichText::new(if s.mix_in_active { "ACTIVE" } else { "OFF" })
                                 .monospace()
                                 .size(12.0)
-                                .color(if s.mix_in_active { STATUS_OK } else { TEXT_MUTED }),
+                                .color(if s.mix_in_active {
+                                    STATUS_OK
+                                } else {
+                                    TEXT_MUTED
+                                }),
                         );
                         ui.end_row();
                     });
             } else {
                 ui.label(
                     RichText::new(
-                        "Open Ableton Live (or another DAW) with UAC1 ASIO selected to view live telemetry.",
+                        "Open Ableton Live (or another DAW) with UAC1 ASIO selected to view live levels and latency.",
                     )
                     .size(12.0)
                     .color(TEXT_MUTED),
@@ -768,8 +718,8 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([520.0, 680.0])
-            .with_min_inner_size([480.0, 580.0])
+            .with_inner_size([520.0, 610.0])
+            .with_min_inner_size([480.0, 530.0])
             .with_title(WINDOW_TITLE),
         ..Default::default()
     };
