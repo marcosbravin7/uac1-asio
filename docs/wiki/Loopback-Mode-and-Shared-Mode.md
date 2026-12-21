@@ -21,7 +21,7 @@ A common question when using WASAPI Exclusive ASIO drivers is: *"How can I hear 
 
 ## Using the Control Panel (`uac1-panel.exe`)
 
-Open **UAC1 ASIO Control Panel** from your DAW's **Hardware Setup** button (or run `target\release\uac1-panel.exe` directly).
+Open **UAC1 ASIO Control Panel** from your DAW's **Hardware Setup** button (or run `C:\Program Files\uac1-asio\uac1-panel.exe` — or `target\release\uac1-panel.exe` when built from source).
 
 ### 1. Audio Engine
 - **Input / Output:** Defaults to **Auto-detect UM2 (USB Audio CODEC)**. Use **Refresh Devices** if you plug in a device after opening the panel.

@@ -8,7 +8,7 @@ No kernel-mode `.sys` driver, no Test Signing Mode, no EV code-signing certifica
 
 ## Documentation Guide
 
-1. **[Installation & Setup](Installation-and-Setup)** — Prerequisites, building from source, registering/unregistering `uac1_asio.dll`, and optional permanent install location.
+1. **[Installation & Setup](Installation-and-Setup)** — Installing prebuilt [GitHub Releases](https://github.com/marcosbravin7/uac1-asio/releases) (`install.cmd` / `uninstall.cmd`), building from source, and verification.
 2. **[Loopback Mode vs. Shared Mode](Loopback-Mode-and-Shared-Mode)** — Choosing the right mode, using the `uac1-panel.exe` Control Panel, and routing desktop audio at 3 ms.
 3. **[DAW Setup Guide](DAW-Setup)** — Verified Ableton Live configuration, REAPER / FL Studio / standalone amp sim notes, sample rate guidance, and Driver Error Compensation.
 4. **[Troubleshooting & FAQ](Troubleshooting)** — Solving mono left/right channel routing, legacy Behringer driver conflicts, file locks, and CLI diagnostics.

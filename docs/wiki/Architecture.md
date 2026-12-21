@@ -55,6 +55,8 @@ flowchart LR
 
 ```text
 uac1-asio/
+├── .github/workflows/
+│   └── release.yml       # Tag-triggered Windows x64 static-CRT release workflow
 ├── crates/
 │   ├── uac1-engine/      # AudioBackend trait, WASAPI Exclusive/Shared, Loopback, DSP, IPC, config
 │   ├── uac1-asio/        # cdylib: uac1_asio.dll (clean-room x64 IASIO COM driver)
@@ -63,7 +65,10 @@ uac1-asio/
 │   └── asio-test-host/   # Automated COM/ASIO lifecycle verification runner
 ├── scripts/
 │   ├── register.ps1      # Elevated regsvr32 installer (+ panel co-location check)
-│   └── unregister.ps1    # Elevated regsvr32 uninstaller
+│   ├── unregister.ps1    # Elevated regsvr32 uninstaller
+│   └── release/
+│       ├── install.cmd   # End-user installer bundled in release zips
+│       └── uninstall.cmd # End-user uninstaller bundled in release zips
 └── docs/wiki/            # GitHub Wiki documentation pages
 ```
 

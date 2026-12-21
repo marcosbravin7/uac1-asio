@@ -17,22 +17,34 @@ That is normal raw stereo behavior on the Behringer UM2:
 
 ## Driver does not show up in my DAW
 
-1. Confirm you ran `.\scripts\register.ps1` in an **Administrator PowerShell** (standard PowerShell cannot write to `HKLM\SOFTWARE\ASIO`).
+1. Confirm you ran **`install.cmd`** (from the release zip) via **Run as administrator**, or `.\scripts\register.ps1` in an **Administrator PowerShell** when building from source (standard privileges cannot write to `HKLM\SOFTWARE\ASIO`).
 2. Confirm your DAW is **64-bit (`x86_64`)**. `uac1_asio.dll` is currently 64-bit only.
 3. Verify the registry keys exist:
    ```powershell
    Get-ItemProperty "HKLM:\SOFTWARE\ASIO\UAC1 ASIO"
    Get-ItemProperty "HKLM:\SOFTWARE\Classes\CLSID\{9D4B6E1A-3C7F-4A28-9E51-7F2B8C4D10A2}\InprocServer32"
    ```
-4. Confirm the UM2 is plugged in and listed as `USB Audio CODEC` via `.\target\release\uac1-bench.exe --list`.
+4. Confirm the UM2 is plugged in and appears as **`USB Audio CODEC`** in Windows Sound Settings (or run `.\target\release\uac1-bench.exe --list` if built from source).
+
+---
+
+## Windows SmartScreen says "Windows protected your PC"
+
+Prebuilt binaries from [GitHub Releases](https://github.com/marcosbravin7/uac1-asio/releases) are unsigned open-source builds produced by GitHub Actions (no paid EV code-signing certificate).
+- Click **More info → Run anyway** to run `install.cmd` / `uninstall.cmd`.
+- Optionally verify the downloaded zip matches the published checksum in `SHA256SUMS.txt`:
+  ```powershell
+  Get-FileHash .\uac1-asio-vX.Y.Z-win64.zip -Algorithm SHA256
+  ```
 
 ---
 
 ## "Hardware Setup" button does not open the Control Panel
 
 `uac1_asio.dll` looks for **`uac1-panel.exe` in the exact same directory** as the DLL.
-- If you moved `uac1_asio.dll`, copy `uac1-panel.exe` into the same folder.
-- If you haven't built it yet, run `cargo build --release -p uac1-panel`.
+- If you installed via `install.cmd`, both files are placed in `C:\Program Files\uac1-asio\` automatically.
+- If you moved `uac1_asio.dll` manually, copy `uac1-panel.exe` into the same folder.
+- If building from source and you haven't built it yet, run `cargo build --release -p uac1-panel`.
 
 ---
 
@@ -44,11 +56,11 @@ If the UM2 appears as *BEHRINGER USB AUDIO* instead of **`USB Audio CODEC`**:
 
 ---
 
-## `Access is denied (os error 5)` when rebuilding
+## `Access is denied (os error 5)` or file-copy error when updating / rebuilding
 
 Windows locks `.dll` and `.exe` files while a process is using them.
-- Close your **DAW** before rebuilding `uac1_asio.dll`.
-- Close **UAC1 ASIO Control Panel** before rebuilding `uac1-panel.exe`.
+- Close your **DAW** before updating via `install.cmd` or rebuilding `uac1_asio.dll`.
+- Close **UAC1 ASIO Control Panel** before updating via `install.cmd` or rebuilding `uac1-panel.exe`.
 
 ---
 
@@ -71,6 +83,8 @@ USB 1.1 Full-Speed transfers audio in strict **`1.000 ms`** frames:
 ---
 
 ## Diagnostic CLI Cookbook
+
+> **Note:** `uac1-bench.exe` and `asio-test-host.exe` are developer tools available when building from source — they are not included in the minimal end-user release zip.
 
 All commands run from the repo root (no Administrator privileges required):
 

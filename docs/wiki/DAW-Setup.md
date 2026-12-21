@@ -1,6 +1,6 @@
 # DAW Setup Guide
 
-Once registered with `.\scripts\register.ps1`, **`UAC1 ASIO`** appears in every 64-bit Windows ASIO host automatically.
+Once installed via `install.cmd` (from [GitHub Releases](https://github.com/marcosbravin7/uac1-asio/releases)) or `.\scripts\register.ps1` (when building from source), **`UAC1 ASIO`** appears in every 64-bit Windows ASIO host automatically.
 
 ---
 
