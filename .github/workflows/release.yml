@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace unit tests
+        shell: pwsh
+        run: cargo test --workspace --locked
+
+      - name: Build release binaries (static CRT)
+        shell: pwsh
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p uac1-asio -p uac1-panel
+
+      - name: Package release archive and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:GITHUB_REF_NAME
+          $zipName = "uac1-asio-$tag-win64.zip"
+          $stageDir = "dist/stage"
+          $zipPath = "dist/$zipName"
+          $targetDir = "target/x86_64-pc-windows-msvc/release"
+
+          New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+          Copy-Item "$targetDir/uac1_asio.dll" $stageDir
+          Copy-Item "$targetDir/uac1-panel.exe" $stageDir
+          Copy-Item "scripts/release/install.cmd" $stageDir
+          Copy-Item "scripts/release/uninstall.cmd" $stageDir
+
+          Compress-Archive -Path "$stageDir/*" -DestinationPath $zipPath -Force
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $zipName" | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding ascii
+
+          $notes = @'
+          ### Included in `__ZIP_NAME__`
+          - `uac1_asio.dll` — 64-bit Windows `IASIO` COM driver (static CRT, no VC++ Redistributable required)
+          - `uac1-panel.exe` — Standalone Control Panel GUI
+          - `install.cmd` — Copies both binaries to `%ProgramFiles%\uac1-asio\` and registers `UAC1 ASIO`
+          - `uninstall.cmd` — Unregisters `UAC1 ASIO` and removes the installed binaries (keeps `%APPDATA%\uac1-asio\config.json`)
+
+          ### Install
+          1. Extract **all files** from `__ZIP_NAME__` into a folder.
+          2. Right-click **`install.cmd`** and choose **Run as administrator**.
+          3. In your 64-bit DAW, select **ASIO** → **`UAC1 ASIO`**, then click **Hardware Setup** to open the Control Panel.
+
+          ### Windows SmartScreen Note
+          Release binaries are unsigned open-source builds. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway** (you can verify the download against `SHA256SUMS.txt`).
+          '@.Replace('__ZIP_NAME__', $zipName)
+
+          $notes | Set-Content -Path "dist/RELEASE_NOTES.md" -Encoding utf8NoBOM
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = $env:GITHUB_REF_NAME
+          $zipPath = "dist/uac1-asio-$tag-win64.zip"
+          gh release create $tag $zipPath "dist/SHA256SUMS.txt" --title "uac1-asio $tag" --notes-file "dist/RELEASE_NOTES.md" --generate-notes
