@@ -9,11 +9,13 @@ pub mod config;
 pub mod devices;
 pub mod dsp;
 pub mod error;
+pub mod loopback;
 pub mod telemetry;
 pub mod wasapi_exclusive;
 
 pub use backend::{
-    AudioBackend, AudioCallback, NoopStreamEvents, StreamConfig, StreamEvents, StreamInfo,
+    AudioBackend, AudioCallback, MixInStreamConfig, NoopStreamEvents, StreamConfig, StreamEvents,
+    StreamInfo,
 };
 pub use config::{DriverConfig, EngineMode, MixInConfig};
 pub use devices::{

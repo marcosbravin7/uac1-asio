@@ -226,6 +226,7 @@ fn run_benchmark(cli: &Cli) -> Result<ExitCode, String> {
                 render_device_id: render_ep.id,
                 sample_rate: cli.sample_rate,
                 buffer_multiplier: cli.buffer_multiplier,
+                mix_in: None,
             },
             callback,
             Arc::clone(&telemetry),

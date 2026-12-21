@@ -58,6 +58,7 @@ pub struct TelemetryBlock {
     pub peak_out_l_bits: AtomicU32,
     pub peak_out_r_bits: AtomicU32,
     pub live_mix_gain_bits: AtomicU32,
+    pub mix_in_active: AtomicU32,
 }
 
 /// Non-atomic point-in-time snapshot of [`TelemetryBlock`].
@@ -89,6 +90,7 @@ pub struct TelemetrySnapshot {
     pub peak_out_l: f32,
     pub peak_out_r: f32,
     pub live_mix_gain: f32,
+    pub mix_in_active: bool,
 }
 
 impl Default for TelemetryBlock {
@@ -128,6 +130,7 @@ impl TelemetryBlock {
             peak_out_l_bits: AtomicU32::new(0.0_f32.to_bits()),
             peak_out_r_bits: AtomicU32::new(0.0_f32.to_bits()),
             live_mix_gain_bits: AtomicU32::new(0.75_f32.to_bits()),
+            mix_in_active: AtomicU32::new(0),
         }
     }
 
@@ -153,6 +156,7 @@ impl TelemetryBlock {
             .store(0.0_f32.to_bits(), Ordering::Relaxed);
         self.peak_out_r_bits
             .store(0.0_f32.to_bits(), Ordering::Relaxed);
+        self.mix_in_active.store(0, Ordering::Relaxed);
     }
 
     /// Resets min/max timing and ring-buffer depth watermarks.
@@ -286,6 +290,13 @@ impl TelemetryBlock {
         self.loopback_xruns.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// Updates whether the desktop loopback mix-in capture stream is active.
+    #[inline]
+    pub fn set_mix_in_active(&self, active: bool) {
+        self.mix_in_active
+            .store(u32::from(active), Ordering::Relaxed);
+    }
+
     /// Reads the live mix-in gain atomically.
     #[inline]
     pub fn live_mix_gain(&self) -> f32 {
@@ -354,6 +365,7 @@ impl TelemetryBlock {
             peak_out_l: f32::from_bits(self.peak_out_l_bits.load(Ordering::Relaxed)),
             peak_out_r: f32::from_bits(self.peak_out_r_bits.load(Ordering::Relaxed)),
             live_mix_gain: self.live_mix_gain(),
+            mix_in_active: self.mix_in_active.load(Ordering::Relaxed) != 0,
         }
     }
 }
@@ -392,6 +404,7 @@ mod tests {
         t.inc_render_xrun();
         t.inc_render_xrun();
         t.set_live_mix_gain(1.1);
+        t.set_mix_in_active(true);
 
         let snap = t.snapshot();
         assert_eq!(snap.state, DriverState::Running);
@@ -415,9 +428,11 @@ mod tests {
         assert_eq!(snap.capture_rb_max_frames, 220);
         assert_eq!(snap.render_xruns, 2);
         assert!((snap.live_mix_gain - 1.1).abs() < f32::EPSILON);
+        assert!(snap.mix_in_active);
 
         t.reset_stats();
         let after = t.snapshot();
+        assert!(!after.mix_in_active);
         assert_eq!(after.total_callbacks, 0);
         assert_eq!(after.capture_xruns, 0);
         assert_eq!(after.capture_discontinuities, 0);

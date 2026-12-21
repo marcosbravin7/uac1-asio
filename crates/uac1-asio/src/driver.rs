@@ -843,6 +843,7 @@ impl AsioDriver {
             render_device_id: inner.render_device_id.clone(),
             sample_rate: inner.sample_rate,
             buffer_multiplier,
+            mix_in: None,
         };
         let telemetry = Arc::clone(&inner.telemetry);
 

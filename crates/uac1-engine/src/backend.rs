@@ -8,6 +8,15 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::telemetry::TelemetryBlock;
 
+/// Optional desktop loopback mix-in configuration for a stream.
+#[derive(Debug, Clone)]
+pub struct MixInStreamConfig {
+    /// WASAPI endpoint ID of the secondary/virtual playback device to capture via Loopback.
+    pub loopback_device_id: String,
+    /// Initial linear mix-in gain (`0.0..=2.0`).
+    pub initial_gain: f32,
+}
+
 /// Parameters used to start a full-duplex audio stream.
 #[derive(Debug, Clone)]
 pub struct StreamConfig {
@@ -19,6 +28,8 @@ pub struct StreamConfig {
     pub sample_rate: u32,
     /// Integer multiplier over the hardware Exclusive period (`1..=4`).
     pub buffer_multiplier: u32,
+    /// Optional Practice Mode loopback mix-in source.
+    pub mix_in: Option<MixInStreamConfig>,
 }
 
 /// Achieved runtime parameters returned after starting a backend.

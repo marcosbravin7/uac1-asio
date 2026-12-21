@@ -36,7 +36,9 @@ use windows::core::w;
 use crate::backend::{AudioBackend, AudioCallback, StreamConfig, StreamEvents, StreamInfo};
 use crate::config::{MAX_BUFFER_MULTIPLIER, MIN_BUFFER_MULTIPLIER, SUPPORTED_SAMPLE_RATES};
 use crate::devices::{ComGuard, OwnedHandle, build_pcm16_stereo_format, open_device_by_id};
+use crate::dsp::{apply_stereo_ramp, mix_loopback_into_i16};
 use crate::error::{EngineError, Result};
+use crate::loopback::{LOOPBACK_PRIME_MS, LOOPBACK_RB_CAPACITY_SAMPLES, loopback_thread_main};
 use crate::telemetry::{DriverState, TelemetryBlock};
 
 /// Fixed SPSC ring-buffer capacity in interleaved `i16` samples.
@@ -322,6 +324,25 @@ fn pop_samples_or_zero(cons: &mut Consumer<i16>, dst: &mut [i16]) -> bool {
     true
 }
 
+/// Pops up to `dst.len()` `f32` samples from `cons` without blocking.
+/// Returns the exact number of samples copied into `dst`.
+#[inline]
+fn pop_f32_nonblocking(cons: &mut Consumer<f32>, dst: &mut [f32]) -> usize {
+    let to_read = dst.len().min(cons.slots());
+    if to_read > 0
+        && let Ok(chunk) = cons.read_chunk(to_read)
+    {
+        let (first, second) = chunk.as_slices();
+        let n1 = first.len();
+        dst[..n1].copy_from_slice(first);
+        if !second.is_empty() {
+            dst[n1..to_read].copy_from_slice(second);
+        }
+        chunk.commit_all();
+    }
+    to_read
+}
+
 /// Discards `count` samples from `cons` without allocating (used for drift clamping).
 #[inline]
 fn discard_samples(cons: &mut Consumer<i16>, count: usize) {
@@ -506,6 +527,7 @@ fn render_thread_main<C: AudioCallback>(
     buffer_multiplier: u32,
     mut callback: C,
     mut cons: Consumer<i16>,
+    mut loopback_cons: Option<Consumer<f32>>,
     shared: Arc<SharedEvents>,
     telemetry: Arc<TelemetryBlock>,
     events: Arc<dyn StreamEvents>,
@@ -553,6 +575,10 @@ fn render_thread_main<C: AudioCallback>(
     let mut stage_out = vec![0_i16; cb_samples];
     let mut out_fifo = vec![0_i16; cb_samples];
     let mut render_sub = vec![0_i16; hw_samples];
+    let mut loopback_scratch = vec![0.0_f32; hw_samples];
+    let loopback_prime_samples =
+        ((sample_rate as f64 * LOOPBACK_PRIME_MS / 1000.0) as usize * 2).max(hw_samples * 2);
+    let mut loopback_primed = false;
 
     let mut qpc_freq: i64 = 0;
     unsafe {
@@ -726,9 +752,9 @@ fn render_thread_main<C: AudioCallback>(
 
         let (in_peak_l, in_peak_r) = stereo_peaks_i16(in_slice);
 
-        let render_slice: &[i16] = if mult == 1 {
+        let render_slice: &mut [i16] = if mult == 1 {
             callback.process(&stage_in, &mut stage_out, hw_frames as usize);
-            &stage_out[..hw_samples]
+            &mut stage_out[..hw_samples]
         } else {
             // Serve previously rendered sub-period while accumulating next full callback block.
             render_sub.copy_from_slice(&out_fifo[in_offset..in_offset + hw_samples]);
@@ -738,8 +764,40 @@ fn render_thread_main<C: AudioCallback>(
                 callback.process(&stage_in, &mut stage_out, cb_frames);
                 std::mem::swap(&mut out_fifo, &mut stage_out);
             }
-            &render_sub
+            &mut render_sub
         };
+
+        // Optional Practice Mode desktop loopback mix-in (strictly wait-free & non-blocking).
+        if let Some(ref mut lb_cons) = loopback_cons {
+            let gain = telemetry.live_mix_gain();
+            if !loopback_primed {
+                if lb_cons.slots() >= loopback_prime_samples {
+                    let read = pop_f32_nonblocking(lb_cons, &mut loopback_scratch);
+                    if read >= 2 {
+                        let fade_samples = read.min(64);
+                        apply_stereo_ramp(&mut loopback_scratch[..fade_samples], 0.0, 1.0);
+                        mix_loopback_into_i16(render_slice, &loopback_scratch[..read], gain);
+                        loopback_primed = true;
+                    }
+                }
+            } else {
+                let avail = lb_cons.slots();
+                if avail >= hw_samples {
+                    let read = pop_f32_nonblocking(lb_cons, &mut loopback_scratch);
+                    mix_loopback_into_i16(render_slice, &loopback_scratch[..read], gain);
+                } else {
+                    let even = avail & !1;
+                    if even > 0 {
+                        let read = pop_f32_nonblocking(lb_cons, &mut loopback_scratch[..even]);
+                        if read >= 2 {
+                            apply_stereo_ramp(&mut loopback_scratch[..read], 1.0, 0.0);
+                            mix_loopback_into_i16(render_slice, &loopback_scratch[..read], gain);
+                        }
+                    }
+                    loopback_primed = false;
+                }
+            }
+        }
 
         let (out_peak_l, out_peak_r) = stereo_peaks_i16(render_slice);
 
@@ -796,11 +854,15 @@ struct RunningSession {
     shared: Arc<SharedEvents>,
     capture_thread: Option<JoinHandle<()>>,
     render_thread: Option<JoinHandle<()>>,
+    loopback_thread: Option<JoinHandle<()>>,
 }
 
 impl RunningSession {
     fn shutdown(&mut self) {
         self.shared.signal_stop();
+        if let Some(h) = self.loopback_thread.take() {
+            let _ = h.join();
+        }
         if let Some(h) = self.capture_thread.take() {
             let _ = h.join();
         }
@@ -868,6 +930,28 @@ impl AudioBackend for WasapiExclusiveBackend {
                 capture_thread_main(cap_id, sr, prod, cap_shared, cap_tel, cap_events, cap_ready_tx);
             })?;
 
+        let (lb_thread, lb_cons) = match config.mix_in {
+            Some(ref mix)
+                if !mix
+                    .loopback_device_id
+                    .eq_ignore_ascii_case(&config.render_device_id) =>
+            {
+                telemetry.set_live_mix_gain(mix.initial_gain);
+                let (lb_prod, lb_cons) = RingBuffer::<f32>::new(LOOPBACK_RB_CAPACITY_SAMPLES);
+                let lb_id = mix.loopback_device_id.clone();
+                let lb_shared = Arc::clone(&shared);
+                let lb_tel = Arc::clone(&telemetry);
+                let sr = config.sample_rate;
+                let handle = thread::Builder::new()
+                    .name("uac1-loopback".into())
+                    .spawn(move || {
+                        loopback_thread_main(lb_id, sr, lb_shared.stop.0, lb_prod, lb_tel);
+                    })?;
+                (Some(handle), Some(lb_cons))
+            }
+            _ => (None, None),
+        };
+
         let ren_shared = Arc::clone(&shared);
         let ren_tel = Arc::clone(&telemetry);
         let ren_events = Arc::clone(&events);
@@ -882,6 +966,7 @@ impl AudioBackend for WasapiExclusiveBackend {
                     mult,
                     callback,
                     cons,
+                    lb_cons,
                     ren_shared,
                     ren_tel,
                     ren_events,
@@ -893,6 +978,7 @@ impl AudioBackend for WasapiExclusiveBackend {
             shared: Arc::clone(&shared),
             capture_thread: Some(capture_thread),
             render_thread: Some(render_thread),
+            loopback_thread: lb_thread,
         };
 
         let cap_res = cap_ready_rx
